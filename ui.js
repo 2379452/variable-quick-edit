@@ -206,6 +206,7 @@ export class VariablePanel {
     this.monitorQuery = '';
     this.monitorShowTechnical = false;
     this.monitorQueryTimer = null;
+    this.monitorOpenSections = new Set();
     this.expanded = new Set([pathKey([])]);
     this.expandedByKey = new Map();
 
@@ -545,6 +546,7 @@ export class VariablePanel {
     this.saveHidden();
     this.renderTree();
     this.renderFooter();
+    if (this.tab === 'monitor') this.renderMonitor();
     this.toast(`已隐藏 ${compactPath(path)}`, {
       type: 'info',
       action: { label: '撤销', onClick: () => this.unhidePath(path) },
@@ -559,6 +561,7 @@ export class VariablePanel {
     this.saveHidden();
     this.renderTree();
     this.renderFooter();
+    if (this.tab === 'monitor') this.renderMonitor();
   }
 
   clearHidden(scope = this.tab) {
@@ -567,6 +570,7 @@ export class VariablePanel {
     this.saveHidden();
     this.renderTree();
     this.renderFooter();
+    if (this.tab === 'monitor') this.renderMonitor();
     this.toast('当前范围的隐藏项已恢复', { type: 'success' });
   }
 
@@ -1628,10 +1632,11 @@ export class VariablePanel {
 
     const tools = el('div', { className: 'vqe-monitor-tools' }, [filter, technicalLabel]);
 
-    const list = el('div', { className: 'vqe-monitor-list' });
+    const list = el('div', { className: 'vqe-monitor-sections' });
     const allEntries = [...this.monitor.entries].reverse();
     const query = this.monitorQuery.toLowerCase();
     const entries = allEntries.filter(entry => {
+      if (this.isPathHidden(entry.path, entry.scope || 'chat')) return false;
       if (!this.monitorShowTechnical && this.isTechnicalEntry(entry)) return false;
       if (!query) return true;
       const text = `${pathToText(entry.path)} ${previewOf(entry.oldValue)} ${previewOf(entry.newValue)}`.toLowerCase();
@@ -1651,7 +1656,7 @@ export class VariablePanel {
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('search', 26)]),
           el('strong', { text: '没有符合筛选的变化' }),
-          el('span', { text: '换个关键词，或打开「技术项」查看全部记录。' }),
+          el('span', { text: '可能被关键词、技术项或变量过滤隐藏了；到对应变量页的「过滤」里可以恢复。' }),
           makeButton('清空筛选', {
             action: 'monitor-clear-filter',
             icon: 'close',
@@ -1660,48 +1665,118 @@ export class VariablePanel {
         ]),
       );
     } else {
-      const groups = [];
-      let current = null;
-      for (const entry of entries) {
-        const key = `${entry.at}|${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
-        if (!current || current.key !== key) {
-          current = {
-            key,
-            at: entry.at,
-            scope: entry.scope,
-            messageId: entry.messageId,
-            swipeIndex: entry.swipeIndex,
-            characterName: entry.characterName,
-            items: [],
-          };
-          groups.push(current);
-        }
-        current.items.push(entry);
-      }
+      list.append(
+        el('div', {
+          className: 'vqe-monitor-section-hint',
+          text: '变化按聊天 / 楼层 / 角色分成三组，点开一组查看详情。',
+        }),
+      );
 
-      for (const group of groups) {
-        const groupEl = el('div', { className: 'vqe-monitor-group' });
-        const scopeText =
-          group.scope === 'chat'
-            ? '聊天变量'
-            : group.scope === 'character'
-              ? `角色变量 · ${group.characterName || '当前角色'}`
-              : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
-        groupEl.append(
-          el('div', { className: 'vqe-monitor-group-head' }, [
-            el('span', { className: 'vqe-monitor-time', text: formatTime(group.at) }),
-            el('span', { className: 'vqe-monitor-scope', text: scopeText }),
-            el('span', { className: 'vqe-monitor-group-count', text: `${group.items.length} 项` }),
-          ]),
-        );
-        for (const entry of group.items) groupEl.append(this.makeMonitorEntry(entry));
-        list.append(groupEl);
+      for (const section of [
+        { key: 'chat', title: '聊天变量', icon: 'chat' },
+        { key: 'message', title: '楼层变量', icon: 'layers' },
+        { key: 'character', title: '角色变量', icon: 'user' },
+      ]) {
+        const scopeEntries = entries.filter(entry => entry.scope === section.key);
+        const open = this.monitorOpenSections.has(section.key);
+        const first = scopeEntries[0];
+        const subtitle =
+          section.key === 'chat'
+            ? '当前聊天的变量'
+            : section.key === 'character'
+              ? first?.characterName || '当前角色'
+              : first
+                ? `最近第 ${first.messageId + 1} 楼 · Swipe ${first.swipeIndex + 1}`
+                : '当前楼层变量';
+
+        const card = el('div', {
+          className: `vqe-monitor-section${open ? ' is-open' : ''}`,
+        });
+        const header = el('button', {
+          type: 'button',
+          className: 'vqe-monitor-section-head',
+          'data-act': 'monitor-section',
+          'data-scope': section.key,
+          'aria-expanded': String(open),
+        });
+        const icon = el('span', { className: 'vqe-monitor-section-icon' }, [
+          iconNode(section.icon, 16),
+        ]);
+        const label = el('span', { className: 'vqe-monitor-section-title' }, [
+          el('strong', { text: section.title }),
+          el('span', { text: subtitle }),
+        ]);
+        const count = el('span', {
+          className: 'vqe-monitor-section-count',
+          text: String(scopeEntries.length),
+        });
+        const caret = el('span', { className: 'vqe-monitor-section-caret' }, [
+          iconNode('chevron', 14),
+        ]);
+        header.append(icon, label, count, caret);
+        card.append(header);
+
+        if (open) {
+          const bodyEl = el('div', { className: 'vqe-monitor-section-body' });
+          if (scopeEntries.length === 0) {
+            bodyEl.append(
+              el('div', {
+                className: 'vqe-monitor-section-empty',
+                text: '这个分组还没有检测到变化。',
+              }),
+            );
+          } else {
+            this.appendMonitorGroups(bodyEl, scopeEntries);
+          }
+          card.append(bodyEl);
+        }
+        list.append(card);
       }
     }
 
     wrap.append(head, tools, list);
     this.tree.append(wrap);
     if (this.body) this.body.scrollTop = scrollTop;
+  }
+
+  appendMonitorGroups(container, entries) {
+    const groups = [];
+    let current = null;
+    for (const entry of entries) {
+      const key = `${entry.at}|${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
+      if (!current || current.key !== key) {
+        current = {
+          key,
+          at: entry.at,
+          scope: entry.scope,
+          messageId: entry.messageId,
+          swipeIndex: entry.swipeIndex,
+          characterName: entry.characterName,
+          items: [],
+        };
+        groups.push(current);
+      }
+      current.items.push(entry);
+    }
+
+    for (const group of groups) {
+      const groupEl = el('div', { className: 'vqe-monitor-group' });
+      const scopeText =
+        group.scope === 'chat'
+          ? '聊天变量'
+          : group.scope === 'character'
+            ? group.characterName || '角色变量'
+            : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
+      groupEl.append(
+        el('div', { className: 'vqe-monitor-group-head' }, [
+          el('span', { className: 'vqe-monitor-time', text: formatTime(group.at) }),
+          el('span', { className: 'vqe-monitor-scope', text: scopeText }),
+          el('span', { className: 'vqe-monitor-group-count', text: `${group.items.length} 项` }),
+        ]),
+      );
+      for (const entry of group.items) groupEl.append(this.makeMonitorEntry(entry));
+      container.append(groupEl);
+    }
   }
 
   makeMonitorEntry(entry) {
@@ -3035,7 +3110,8 @@ export class VariablePanel {
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
         el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
         el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
-        el('li', { text: '变量监控：自动记录聊天、最新楼层和角色变量，可一键恢复旧值。' }),
+        el('li', { text: '变量监控：按聊天 / 楼层 / 角色分成三组，点开查看，可一键恢复旧值。' }),
+        el('li', { text: '被「过滤」隐藏的变量，不会出现在变量监控里。' }),
         el('li', { text: '监控里的「技术项」默认隐藏，打开后可以看到 schema、缓存等变化。' }),
         el('li', { text: '读写走酒馆助手的变量接口，与它的变量管理器保持同一份数据。' }),
       ]),
@@ -3121,6 +3197,15 @@ export class VariablePanel {
       case 'open-json':
         if (this.canEditCurrent()) this.openJsonSheet(null, { root: true });
         return;
+      case 'monitor-section': {
+        const scope = element.dataset.scope;
+        if (scope) {
+          if (this.monitorOpenSections.has(scope)) this.monitorOpenSections.delete(scope);
+          else this.monitorOpenSections.add(scope);
+          this.renderMonitor();
+        }
+        return;
+      }
       case 'monitor-toggle':
         this.monitor.togglePause();
         this.renderMonitor();

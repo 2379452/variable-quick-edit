@@ -47,7 +47,7 @@ G:\txt\TauriTavern\data\default-user\extensions\variable-quick-edit
 
 ### 情况 B：安卓手机本地酒馆（Termux / 手机酒馆 App）
 
-1. 把 `变量速改-v0.2.0.zip` 传到手机并解压。
+1. 把 `变量速改-v0.2.1.zip` 传到手机并解压。
 2. 找到手机酒馆的数据目录，例如：
    - Termux：`~/SillyTavern/data/default-user/extensions/`
    - 手机 App：它的 `data/default-user/extensions/`（用 App 自带的文件管理）
@@ -62,7 +62,7 @@ Termux 示例：
 
 ```bash
 pkg install unzip
-unzip 变量速改-v0.2.0.zip -d ~/SillyTavern/data/default-user/extensions/
+unzip 变量速改-v0.2.1.zip -d ~/SillyTavern/data/default-user/extensions/
 ```
 
 如果手机酒馆 App 有「从 zip 安装扩展」，也可以直接选 zip；没有的话就按上面的文件夹方式放。
@@ -154,6 +154,8 @@ iOS 一般不在本地跑酒馆；在电脑或云端服务端安装，手机浏�
 ### 变量监控
 
 - 后台约每 2 秒检查当前聊天的「聊天变量」「最新楼层变量」和「角色变量」。
+- 监控内容按「聊天变量 / 楼层变量 / 角色变量」分成三组，默认收起，点开一组才显示详情。
+- 被「变量过滤」隐藏的路径也不会显示在监控里；取消隐藏后历史记录会重新出现。
 - 自动记录变化：路径、旧值 → 新值、数字增量、时间、来源（你 / 外部）。
 - 点「定位」直接跳到对应变量并打开编辑。
 - 点「恢复」把变量改回变化前的值；恢复本身也会留下一条记录。
@@ -221,5 +223,6 @@ variable-quick-edit/
 
 ## 版本
 
+- 0.2.1：变量监控按聊天 / 楼层 / 角色分成三组折叠显示；被过滤隐藏的变量不再出现在监控中。
 - 0.2.0：新增界面设置（颜色 / 字体 / 字号）、手动变量过滤、角色变量编辑与监控；变量监控现在同时记录聊天、最新楼层和角色变量。
 - 0.1.0：首个版本。聊天 / 楼层变量编辑、搜索、自动保存、撤销、JSON 模式、变量监控（记录 / 定位 / 恢复）。

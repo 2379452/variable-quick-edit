@@ -1159,6 +1159,121 @@ html.vqe-lock body {
   transform: rotate(42deg);
 }
 
+.vqe-monitor-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 2px;
+}
+
+.vqe-monitor-section-hint {
+  padding: 0 4px 2px;
+  color: var(--vqe-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.vqe-monitor-section {
+  overflow: hidden;
+  background: var(--vqe-soft);
+  border: 1px solid transparent;
+  border-radius: 12px;
+}
+
+.vqe-monitor-section.is-open {
+  border-color: var(--vqe-border);
+}
+
+.vqe-monitor-section-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px;
+  color: var(--vqe-text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.vqe-monitor-section-head:hover {
+  background: var(--vqe-soft-2);
+}
+
+.vqe-monitor-section-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  color: var(--vqe-accent);
+  background: color-mix(in srgb, var(--vqe-accent) 12%, transparent);
+  border-radius: 9px;
+}
+
+.vqe-monitor-section-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.vqe-monitor-section-title strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.vqe-monitor-section-title span {
+  overflow: hidden;
+  color: var(--vqe-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vqe-monitor-section-count {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  flex: none;
+  padding: 0 6px;
+  color: var(--vqe-accent);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--vqe-accent) 11%, transparent);
+  border-radius: 99px;
+}
+
+.vqe-monitor-section-caret {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--vqe-muted);
+  transition: transform 0.15s ease;
+}
+
+.vqe-monitor-section.is-open .vqe-monitor-section-caret {
+  transform: rotate(90deg);
+}
+
+.vqe-monitor-section-body {
+  padding: 0 7px 7px;
+}
+
+.vqe-monitor-section-empty {
+  padding: 12px 8px 14px;
+  color: var(--vqe-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
 .vqe-monitor-list {
   padding: 0 2px;
 }
