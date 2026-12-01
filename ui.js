@@ -14,10 +14,13 @@ import {
   deleteAtPath,
   entriesOf,
   getAtPath,
+  getCharacterInfo,
+  getCharacterKey,
   getChatId,
   getRootCount,
   getSwipeInfo,
   hasOpenChat,
+  isCharacterWritable,
   isContainer,
   isPlainObject,
   latestMessageId,
@@ -27,6 +30,7 @@ import {
   pathKey,
   pathToText,
   previewOf,
+  readCharacterVariables,
   readChatVariables,
   readMessageVariables,
   safeStringify,
@@ -37,6 +41,7 @@ import {
   typeGlyph,
   typeLabel,
   typeOf,
+  writeCharacterVariables,
   writeChatVariables,
   writeMessageVariables,
 } from './core.js';
@@ -81,9 +86,14 @@ const ICONS = {
   warning: '<path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/>',
   file: '<path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v4h4"/>',
   chat: '<path d="M4 5h16v11H9l-5 4V5Z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
   play: '<path d="M8 5v14l11-7L8 5Z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  settings:
+    '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.12 2.12-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-3v-.08A1.7 1.7 0 0 0 9.68 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.12-2.12.06-.06A1.7 1.7 0 0 0 6.02 15a1.7 1.7 0 0 0-1.56-1.03H4v-3h.46A1.7 1.7 0 0 0 6.02 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.12-2.12.06.06A1.7 1.7 0 0 0 9.68 5.4 1.7 1.7 0 0 0 10.71 3.84V3h3v.84A1.7 1.7 0 0 0 14.74 5.4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.12 2.12-.06.06A1.7 1.7 0 0 0 18.4 9a1.7 1.7 0 0 0 1.56 1.03H20v3h-.04A1.7 1.7 0 0 0 18.4 14.1 1.7 1.7 0 0 0 19.4 15Z"/>',
+  'eye-off':
+    '<path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c5.2 0 9 5.2 9 7a10.5 10.5 0 0 1-3.2 4.1"/><path d="M6.2 6.2A11.7 11.7 0 0 0 3 12c0 1.8 3.8 7 9 7 1.6 0 3-.4 4.2-1.1"/>',
 };
 
 function iconHTML(name, size = 18) {
@@ -185,9 +195,11 @@ export class VariablePanel {
     this.mounted = false;
     this.isOpen = false;
     const savedTab = storageGet('tab', 'chat');
-    this.tab = ['chat', 'message', 'monitor'].includes(savedTab) ? savedTab : 'chat';
+    this.tab = ['chat', 'message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'chat';
     this.search = '';
     this.searchTimer = null;
+    this.uiSettings = this.loadUiSettings();
+    this.hidden = this.loadHidden();
 
     this.monitor = new VariableMonitor({ onChange: event => this.onMonitorChange(event) });
     this.monitorUnseen = 0;
@@ -245,13 +257,13 @@ export class VariablePanel {
             <div class="vqe-logo">${iconHTML('sliders', 20)}</div>
             <div class="vqe-brand-text">
               <h2 class="vqe-title" id="vqe-title">变量速改</h2>
-              <p class="vqe-subtitle">酒馆助手 · 聊天 / 楼层 / 监控</p>
+              <p class="vqe-subtitle">酒馆助手 · 聊天 / 楼层 / 角色 / 监控</p>
             </div>
           </div>
           <div class="vqe-head-actions">
             ${iconButtonHTML('undo', '撤销')}
             ${iconButtonHTML('redo', '重做')}
-            ${iconButtonHTML('help', '使用说明')}
+            ${iconButtonHTML('settings', '界面设置')}
             ${iconButtonHTML('close', '关闭')}
           </div>
         </header>
@@ -259,6 +271,7 @@ export class VariablePanel {
         <div class="vqe-tabs" role="tablist" aria-label="变量范围">
           <button class="vqe-tab is-active" type="button" role="tab" data-tab="chat" aria-selected="true">聊天变量</button>
           <button class="vqe-tab" type="button" role="tab" data-tab="message" aria-selected="false">楼层变量</button>
+          <button class="vqe-tab" type="button" role="tab" data-tab="character" aria-selected="false">角色变量</button>
           <button class="vqe-tab" type="button" role="tab" data-tab="monitor" aria-selected="false">
             变量监控
             <span class="vqe-tab-badge" hidden></span>
@@ -295,6 +308,9 @@ export class VariablePanel {
           </div>
           <div class="vqe-foot-count"></div>
           <div class="vqe-foot-actions">
+            <button class="vqe-btn small" type="button" data-act="open-filter">
+              ${iconHTML('eye-off', 15)}<span>过滤</span><span class="vqe-filter-badge" hidden></span>
+            </button>
             <button class="vqe-btn small" type="button" data-act="add-root">${iconHTML('plus', 15)}<span>新建</span></button>
             <button class="vqe-btn small" type="button" data-act="open-json">${iconHTML('code', 15)}<span>JSON</span></button>
           </div>
@@ -347,6 +363,8 @@ export class VariablePanel {
     this.sheetBody = this.overlay.querySelector('.vqe-sheet-body');
     this.sheetFoot = this.overlay.querySelector('.vqe-sheet-foot');
     this.toastHost = this.overlay.querySelector('.vqe-toasts');
+    this.filterBadge = this.overlay.querySelector('.vqe-filter-badge');
+    this.applyUiSettings();
 
     this.overlay.addEventListener('click', this.onOverlayClickBound);
     this.searchInput.addEventListener('input', this.onSearchInputBound);
@@ -376,7 +394,7 @@ export class VariablePanel {
     this.updateViewportVars();
 
     const savedTab = storageGet('tab', this.tab);
-    if (['chat', 'message', 'monitor'].includes(savedTab)) this.tab = savedTab;
+    if (['chat', 'message', 'character', 'monitor'].includes(savedTab)) this.tab = savedTab;
     this.refreshMessages();
 
     if (this.tab === 'message') {
@@ -443,12 +461,297 @@ export class VariablePanel {
     }
   }
 
+  loadUiSettings() {
+    const raw = storageGet('ui', {});
+    const settings = {
+      accent: '',
+      text: '',
+      background: '',
+      fontFamily: '',
+      fontSize: 15,
+    };
+    if (raw && typeof raw === 'object') {
+      for (const key of ['accent', 'text', 'background', 'fontFamily']) {
+        if (typeof raw[key] === 'string') settings[key] = raw[key];
+      }
+      const size = Number(raw.fontSize);
+      if (Number.isFinite(size)) settings.fontSize = clamp(Math.round(size), 12, 20);
+    }
+    return settings;
+  }
+
+  saveUiSettings() {
+    storageSet('ui', this.uiSettings);
+  }
+
+  normalizeFontFamily(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return '';
+    return /[,"']/.test(text) ? text : `"${text}"`;
+  }
+
+  applyUiSettings() {
+    if (!this.overlay) return;
+    const settings = this.uiSettings;
+    const values = {
+      '--vqe-accent': settings.accent,
+      '--vqe-text': settings.text,
+      '--vqe-bg': settings.background,
+      '--vqe-font': this.normalizeFontFamily(settings.fontFamily),
+      '--vqe-font-size': `${settings.fontSize}px`,
+    };
+    for (const [name, value] of Object.entries(values)) {
+      if (value) this.overlay.style.setProperty(name, value);
+      else this.overlay.style.removeProperty(name);
+    }
+  }
+
+  loadHidden() {
+    const raw = storageGet('hidden', {});
+    const hidden = { chat: [], message: [], character: [] };
+    if (raw && typeof raw === 'object') {
+      for (const scope of ['chat', 'message', 'character']) {
+        if (Array.isArray(raw[scope])) {
+          hidden[scope] = raw[scope].filter(path => Array.isArray(path) && path.length > 0);
+        }
+      }
+    }
+    return hidden;
+  }
+
+  saveHidden() {
+    storageSet('hidden', this.hidden);
+  }
+
+  hiddenFor(scope = this.tab) {
+    return this.hidden[scope] || [];
+  }
+
+  isPathHidden(path, scope = this.tab) {
+    return this.hiddenFor(scope).some(
+      prefix => prefix.length <= path.length && prefix.every((key, index) => key === path[index]),
+    );
+  }
+
+  hidePath(path) {
+    const scope = this.tab;
+    if (!['chat', 'message', 'character'].includes(scope) || !path || path.length === 0) return;
+    if (this.isPathHidden(path, scope)) return;
+
+    this.hidden[scope] = this.hiddenFor(scope).filter(
+      prefix => !(prefix.length >= path.length && path.every((key, index) => key === prefix[index])),
+    );
+    this.hidden[scope].push(path.slice());
+    this.saveHidden();
+    this.renderTree();
+    this.renderFooter();
+    this.toast(`已隐藏 ${compactPath(path)}`, {
+      type: 'info',
+      action: { label: '撤销', onClick: () => this.unhidePath(path) },
+    });
+  }
+
+  unhidePath(path) {
+    const scope = this.tab;
+    if (!['chat', 'message', 'character'].includes(scope)) return;
+    const key = pathKey(path);
+    this.hidden[scope] = this.hiddenFor(scope).filter(item => pathKey(item) !== key);
+    this.saveHidden();
+    this.renderTree();
+    this.renderFooter();
+  }
+
+  clearHidden(scope = this.tab) {
+    if (!['chat', 'message', 'character'].includes(scope)) return;
+    this.hidden[scope] = [];
+    this.saveHidden();
+    this.renderTree();
+    this.renderFooter();
+    this.toast('当前范围的隐藏项已恢复', { type: 'success' });
+  }
+
+  openFilterSheet() {
+    const scope = this.tab;
+    if (!['chat', 'message', 'character'].includes(scope)) return;
+    const scopeLabel = { chat: '聊天变量', message: '楼层变量', character: '角色变量' }[scope];
+    const list = this.hiddenFor(scope);
+    const body = el('div', { className: 'vqe-filter-sheet' });
+    body.append(
+      el('p', {
+        className: 'vqe-hint',
+        text: `当前范围：${scopeLabel}。隐藏只影响显示，不会修改或删除变量数据。`,
+      }),
+    );
+
+    if (list.length === 0) {
+      body.append(
+        el('div', { className: 'vqe-monitor-empty' }, [
+          el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('eye-off', 26)]),
+          el('strong', { text: '当前范围没有隐藏变量' }),
+          el('span', { text: '在变量行右侧的 ⋯ 菜单里选「隐藏变量」，就能把它收起来。' }),
+        ]),
+      );
+    } else {
+      const rows = el('div', { className: 'vqe-filter-list' });
+      for (const path of list) {
+        const row = el('div', { className: 'vqe-filter-row' }, [
+          el('span', { className: 'vqe-type vqe-type-null', text: '×' }),
+          el('span', { className: 'vqe-filter-path', title: pathToText(path), text: compactPath(path, 6) }),
+        ]);
+        const restore = makeButton('取消隐藏', {
+          action: 'filter-unhide',
+          className: 'vqe-btn small',
+        });
+        restore.dataset.path = JSON.stringify(path);
+        row.append(restore);
+        rows.append(row);
+      }
+      body.append(rows);
+    }
+
+    const footer = [
+      makeButton('全部恢复', {
+        action: 'filter-clear',
+        icon: 'refresh',
+      }),
+      makeButton('完成', { action: 'sheet-close', primary: true, icon: 'check' }),
+    ];
+
+    this.openSheet({
+      kind: 'filter',
+      title: '变量过滤',
+      subtitle: scopeLabel,
+      body,
+      footer,
+      focus: false,
+    });
+  }
+
+  openSettingsSheet() {
+    const body = el('div', { className: 'vqe-settings' });
+    body.append(
+      el('div', { className: 'vqe-settings-section' }, [
+        el('h4', { text: '界面颜色' }),
+        el('p', { className: 'vqe-hint', text: '不选颜色时跟随酒馆主题；点「跟随」可恢复。' }),
+      ]),
+    );
+
+    const colorField = (label, key, fallback) => {
+      const row = el('div', { className: 'vqe-setting-row' });
+      const copy = el('div', { className: 'vqe-setting-copy' }, [
+        el('strong', { text: label }),
+        el('span', { text: '跟随酒馆' }),
+      ]);
+      const control = el('div', { className: 'vqe-setting-control' });
+      const input = el('input', {
+        type: 'color',
+        className: 'vqe-color-input',
+        'aria-label': label,
+      });
+      input.value = this.uiSettings[key] || fallback;
+      const follow = makeButton('跟随', {
+        action: 'settings-clear-color',
+        className: 'vqe-btn small',
+      });
+      follow.dataset.key = key;
+      input.addEventListener('input', () => {
+        this.uiSettings[key] = input.value;
+        this.applyUiSettings();
+        this.saveUiSettings();
+      });
+      control.append(input, follow);
+      row.append(copy, control);
+      return row;
+    };
+
+    body.append(
+      colorField('主题色', 'accent', '#8fa8ff'),
+      colorField('文字色', 'text', '#ececf2'),
+      colorField('背景色', 'background', '#1b1b22'),
+    );
+
+    const fontSection = el('div', { className: 'vqe-settings-section' }, [
+      el('h4', { text: '字体' }),
+      el('p', { className: 'vqe-hint', text: '留空跟随酒馆；也可以直接输入 CSS 字体名。' }),
+    ]);
+
+    const fontInput = el('input', {
+      className: 'vqe-input',
+      type: 'text',
+      list: 'vqe-font-list',
+      placeholder: '例如："Microsoft YaHei", sans-serif',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'aria-label': '界面字体',
+    });
+    fontInput.value = this.uiSettings.fontFamily;
+    fontInput.addEventListener('input', () => {
+      this.uiSettings.fontFamily = fontInput.value;
+      this.applyUiSettings();
+      this.saveUiSettings();
+    });
+
+    const fontList = el('datalist', { id: 'vqe-font-list' });
+    for (const value of [
+      'system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif',
+      '"Microsoft YaHei", "PingFang SC", sans-serif',
+      '"Noto Sans SC", "Source Han Sans SC", sans-serif',
+      '"Songti SC", "SimSun", serif',
+      '"KaiTi", "STKaiti", serif',
+    ]) {
+      fontList.append(el('option', { value }));
+    }
+
+    const sizeRow = el('div', { className: 'vqe-setting-row' });
+    const sizeCopy = el('div', { className: 'vqe-setting-copy' }, [
+      el('strong', { text: '字号' }),
+      el('span', { text: '只影响这个面板' }),
+    ]);
+    const sizeControl = el('div', { className: 'vqe-setting-control' });
+    const range = el('input', {
+      type: 'range',
+      min: '12',
+      max: '20',
+      step: '1',
+      className: 'vqe-range',
+      'aria-label': '界面字号',
+    });
+    range.value = String(this.uiSettings.fontSize);
+    const rangeValue = el('span', { className: 'vqe-range-value', text: `${this.uiSettings.fontSize}px` });
+    range.addEventListener('input', () => {
+      const size = clamp(Number(range.value) || 15, 12, 20);
+      this.uiSettings.fontSize = size;
+      rangeValue.textContent = `${size}px`;
+      this.applyUiSettings();
+      this.saveUiSettings();
+    });
+    sizeControl.append(range, rangeValue);
+    sizeRow.append(sizeCopy, sizeControl);
+
+    body.append(fontSection, el('div', { className: 'vqe-setting-field' }, [fontInput, fontList]), sizeRow);
+
+    const footer = [
+      makeButton('恢复默认', { action: 'settings-reset', icon: 'refresh' }),
+      makeButton('使用说明', { action: 'settings-help', icon: 'help' }),
+      makeButton('完成', { action: 'sheet-close', primary: true, icon: 'check' }),
+    ];
+
+    this.openSheet({
+      kind: 'settings',
+      title: '界面设置',
+      subtitle: '颜色与字体',
+      body,
+      footer,
+      focus: false,
+    });
+  }
+
   /* ------------------------------------------------------------------ */
   /* 数据装载                                                           */
   /* ------------------------------------------------------------------ */
 
   async setTab(tab) {
-    if (!['chat', 'message', 'monitor'].includes(tab)) return;
+    if (!['chat', 'message', 'character', 'monitor'].includes(tab)) return;
     if (this.tab === tab) {
       if (tab === 'monitor') {
         this.monitorUnseen = 0;
@@ -495,6 +798,9 @@ export class VariablePanel {
   }
 
   expansionKey() {
+    if (this.store.scope === 'character') {
+      return `${this.store.chatId}:character:${getCharacterKey(getCharacterInfo())}:${this.store.key}`;
+    }
     return `${this.store.chatId}:${this.store.key}`;
   }
 
@@ -509,6 +815,8 @@ export class VariablePanel {
       } else {
         await this.store.load('message', { messageId: -1, swipeIndex: 0 });
       }
+    } else if (this.tab === 'character') {
+      await this.store.load('character');
     } else {
       await this.store.load('chat');
     }
@@ -711,6 +1019,16 @@ export class VariablePanel {
       await this.onChatChanged();
       return;
     }
+    if (
+      this.tab === 'character' &&
+      this.store.characterKey &&
+      this.store.characterKey !== getCharacterKey(getCharacterInfo())
+    ) {
+      if (this.sheetKind) await this.closeSheet({ silent: true });
+      await this.loadCurrent();
+      this.toast('角色已切换', { type: 'info' });
+      return;
+    }
     if (this.sheetKind && this.sheetKind !== 'help') {
       this.syncPending = true;
       return;
@@ -735,10 +1053,9 @@ export class VariablePanel {
 
     let external = {};
     try {
-      external =
-        this.tab === 'message'
-          ? readMessageVariables(this.messageId, this.swipeIndex)
-          : readChatVariables();
+      if (this.tab === 'message') external = readMessageVariables(this.messageId, this.swipeIndex);
+      else if (this.tab === 'character') external = readCharacterVariables();
+      else external = readChatVariables();
     } catch {
       return;
     }
@@ -771,6 +1088,14 @@ export class VariablePanel {
   }
 
   renderTabs() {
+    if (this.searchInput) {
+      this.searchInput.placeholder =
+        {
+          chat: '搜索变量名或值，例如：生命值',
+          message: '搜索楼层变量名或值',
+          character: '搜索角色变量名或值',
+        }[this.tab] || '搜索变量名或值';
+    }
     for (const button of this.tabButtons) {
       const active = button.dataset.tab === this.tab;
       button.classList.toggle('is-active', active);
@@ -898,6 +1223,21 @@ export class VariablePanel {
       return;
     }
 
+    if (this.tab === 'character') {
+      const character = getCharacterInfo();
+      if (!character) {
+        setNotice('info', 'user', '还没有打开角色卡', '打开一个角色后，才能查看角色变量。');
+      } else if (!isCharacterWritable()) {
+        setNotice(
+          'warn',
+          'warning',
+          '角色变量是只读的',
+          '保存角色变量需要酒馆助手（JS-Slash-Runner）。',
+        );
+      }
+      return;
+    }
+
     if (this.tab === 'monitor') return;
 
     if (this.store.status.state === 'error') {
@@ -968,6 +1308,26 @@ export class VariablePanel {
       return;
     }
 
+    if (this.tab === 'character') {
+      const character = getCharacterInfo();
+      if (!character) {
+        this.renderEmpty({
+          icon: 'user',
+          title: '还没有打开角色卡',
+          text: '打开一个角色后，这里会显示它自己的变量。',
+        });
+        return;
+      }
+      if (!isCharacterWritable()) {
+        this.renderEmpty({
+          icon: 'warning',
+          title: '角色变量需要酒馆助手',
+          text: '安装酒馆助手（JS-Slash-Runner）后，才能保存角色变量。',
+        });
+        return;
+      }
+    }
+
     if (this.search) {
       this.renderSearch();
       if (this.body) this.body.scrollTop = scrollTop;
@@ -1010,6 +1370,7 @@ export class VariablePanel {
           return;
         }
         const currentPath = [...path, key];
+        if (this.isPathHidden(currentPath, this.tab)) continue;
         const container = isContainer(value);
         const expanded = container && this.expanded.has(pathKey(currentPath));
         const row = this.makeRow(key, value, currentPath, depth, Array.isArray(node), expanded);
@@ -1022,6 +1383,19 @@ export class VariablePanel {
     };
 
     walk(this.store.data, [], 0);
+
+    if (rendered === 0 && rootCount > 0) {
+      this.renderEmpty({
+        icon: 'eye-off',
+        title: '变量都被隐藏了',
+        text: '可以在「过滤」里取消隐藏，或点下面的按钮恢复全部。',
+        actions: [
+          { label: '管理过滤', action: 'open-filter' },
+          { label: '全部恢复', action: 'filter-clear' },
+        ],
+      });
+      return;
+    }
 
     if (truncated) {
       this.tree.append(
@@ -1083,7 +1457,9 @@ export class VariablePanel {
   }
 
   renderSearch() {
-    const { items, truncated } = collectMatches(this.store.data, this.search, 300);
+    const matches = collectMatches(this.store.data, this.search, 300);
+    const items = matches.items.filter(item => !this.isPathHidden(item.path, this.tab));
+    const truncated = matches.truncated;
     const head = el('div', { className: 'vqe-search-head' }, [
       el('span', { text: items.length ? `找到 ${items.length} 个结果` : '没有匹配的变量' }),
       truncated ? el('span', { className: 'vqe-search-note', text: '只显示前 300 条' }) : null,
@@ -1181,9 +1557,14 @@ export class VariablePanel {
     const latestSnapshot = this.monitor.latestKey
       ? this.monitor.snapshots.get(this.monitor.latestKey)
       : null;
-    const summary = latestSnapshot
-      ? `聊天 ${getRootCount(chatSnapshot)} · 楼层 ${getRootCount(latestSnapshot)}`
-      : '每 2 秒检查一次';
+    const characterSnapshot = this.monitor.characterKey
+      ? this.monitor.snapshots.get(`character:${this.monitor.characterKey}`)
+      : null;
+    const summaryParts = [];
+    if (chatSnapshot) summaryParts.push(`聊天 ${getRootCount(chatSnapshot)}`);
+    if (latestSnapshot) summaryParts.push(`楼层 ${getRootCount(latestSnapshot)}`);
+    if (characterSnapshot) summaryParts.push(`角色 ${getRootCount(characterSnapshot)}`);
+    const summary = summaryParts.length ? summaryParts.join(' · ') : '每 2 秒检查一次';
 
     const status = el('div', { className: `vqe-monitor-status${this.monitor.paused ? ' is-paused' : ''}` });
     status.append(
@@ -1282,7 +1663,7 @@ export class VariablePanel {
       const groups = [];
       let current = null;
       for (const entry of entries) {
-        const key = `${entry.at}|${entry.scope}|${entry.messageId}|${entry.swipeIndex}`;
+        const key = `${entry.at}|${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
         if (!current || current.key !== key) {
           current = {
             key,
@@ -1290,6 +1671,7 @@ export class VariablePanel {
             scope: entry.scope,
             messageId: entry.messageId,
             swipeIndex: entry.swipeIndex,
+            characterName: entry.characterName,
             items: [],
           };
           groups.push(current);
@@ -1302,7 +1684,9 @@ export class VariablePanel {
         const scopeText =
           group.scope === 'chat'
             ? '聊天变量'
-            : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
+            : group.scope === 'character'
+              ? `角色变量 · ${group.characterName || '当前角色'}`
+              : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
         groupEl.append(
           el('div', { className: 'vqe-monitor-group-head' }, [
             el('span', { className: 'vqe-monitor-time', text: formatTime(group.at) }),
@@ -1407,6 +1791,14 @@ export class VariablePanel {
     if (!this.footCount) return;
     const addButton = this.overlay.querySelector('[data-act="add-root"]');
     const jsonButton = this.overlay.querySelector('[data-act="open-json"]');
+    const filterButton = this.overlay.querySelector('[data-act="open-filter"]');
+
+    if (this.filterBadge) {
+      const count = this.hiddenFor(this.tab).length;
+      this.filterBadge.hidden = count === 0;
+      this.filterBadge.textContent = count > 9 ? '9+' : String(count);
+    }
+    if (filterButton) filterButton.disabled = this.tab === 'monitor';
 
     if (this.tab === 'monitor') {
       this.footCount.textContent = '';
@@ -1425,6 +1817,9 @@ export class VariablePanel {
   }
 
   canEditCurrent() {
+    if (this.tab === 'character') {
+      return Boolean(getCharacterInfo()) && isCharacterWritable();
+    }
     if (!hasOpenChat()) return false;
     if (this.tab === 'message') {
       return this.messageId >= 0 && this.messages.some(message => message.id === this.messageId);
@@ -1898,6 +2293,10 @@ export class VariablePanel {
   }
 
   openEditor(path) {
+    if (!this.canEditCurrent()) {
+      this.toast('当前范围不可编辑', { type: 'error' });
+      return;
+    }
     const value = getAtPath(this.store.data, path);
     if (value === undefined) {
       this.toast('这个变量已经不存在了', { type: 'error' });
@@ -2444,6 +2843,7 @@ export class VariablePanel {
     if (container) actions.push({ label: '添加子项', icon: 'plus', action: 'actions-add' });
     if (isPlainObject(parent)) actions.push({ label: '重命名', icon: 'edit', action: 'actions-rename' });
     actions.push(
+      { label: '隐藏变量', icon: 'eye-off', action: 'actions-hide' },
       { label: '复制路径', icon: 'copy', action: 'actions-copy-path' },
       { label: '复制值', icon: 'copy', action: 'actions-copy-value' },
       { label: '删除', icon: 'trash', action: 'actions-delete', danger: true },
@@ -2631,8 +3031,11 @@ export class VariablePanel {
         el('li', { text: '搜索：支持变量名、值和点路径，例如 stat_data.主角.金钱。' }),
         el('li', { text: '数字：可直接输入，或用 − / +、±10 快速调整。' }),
         el('li', { text: '楼层变量：先选楼层，再选 swipe；历史楼层不会自动同步到最新楼。' }),
+        el('li', { text: '角色变量：第三个标签，读写角色卡自己的变量。' }),
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
-        el('li', { text: '变量监控：自动记录聊天变量和最新楼层的变化，可一键恢复旧值。' }),
+        el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
+        el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
+        el('li', { text: '变量监控：自动记录聊天、最新楼层和角色变量，可一键恢复旧值。' }),
         el('li', { text: '监控里的「技术项」默认隐藏，打开后可以看到 schema、缓存等变化。' }),
         el('li', { text: '读写走酒馆助手的变量接口，与它的变量管理器保持同一份数据。' }),
       ]),
@@ -2665,6 +3068,36 @@ export class VariablePanel {
         await this.doRedo();
         return;
       case 'help':
+        this.openHelp();
+        return;
+      case 'settings':
+        this.openSettingsSheet();
+        return;
+      case 'settings-clear-color': {
+        const key = element.dataset.key;
+        if (key && Object.prototype.hasOwnProperty.call(this.uiSettings, key)) {
+          this.uiSettings[key] = '';
+          this.applyUiSettings();
+          this.saveUiSettings();
+          this.openSettingsSheet();
+        }
+        return;
+      }
+      case 'settings-reset':
+        this.uiSettings = {
+          accent: '',
+          text: '',
+          background: '',
+          fontFamily: '',
+          fontSize: 15,
+        };
+        this.applyUiSettings();
+        this.saveUiSettings();
+        this.openSettingsSheet();
+        this.toast('界面设置已恢复默认', { type: 'success' });
+        return;
+      case 'settings-help':
+        await this.closeSheet({ silent: true });
         this.openHelp();
         return;
       case 'retry-save':
@@ -2715,6 +3148,23 @@ export class VariablePanel {
         if (entry) this.restoreMonitorEntry(entry);
         return;
       }
+      case 'open-filter':
+        this.openFilterSheet();
+        return;
+      case 'filter-unhide': {
+        try {
+          const path = JSON.parse(element.dataset.path);
+          this.unhidePath(path);
+          this.openFilterSheet();
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      case 'filter-clear':
+        this.clearHidden();
+        this.openFilterSheet();
+        return;
       case 'goto-latest':
         this.gotoLatest();
         return;
@@ -2840,6 +3290,13 @@ export class VariablePanel {
           this.openRenameSheet(path);
         }
         return;
+      case 'actions-hide':
+        if (this.actionsPath) {
+          const path = this.actionsPath;
+          await this.closeSheet({ silent: true });
+          this.hidePath(path);
+        }
+        return;
       case 'actions-copy-path':
         if (this.actionsPath) {
           const path = this.actionsPath;
@@ -2925,6 +3382,13 @@ export class VariablePanel {
     }
     if (entry.scope === 'chat') {
       if (this.tab !== 'chat') await this.setTab('chat');
+    } else if (entry.scope === 'character') {
+      const currentKey = getCharacterKey(getCharacterInfo());
+      if (entry.characterKey && entry.characterKey !== currentKey) {
+        this.toast('角色已经切换，这条记录不再适用', { type: 'warn' });
+        return;
+      }
+      if (this.tab !== 'character') await this.setTab('character');
     } else {
       if (!this.messages.some(message => message.id === entry.messageId)) {
         this.toast('这条变化所在的楼层已经被删除了', { type: 'warn' });
@@ -2956,11 +3420,20 @@ export class VariablePanel {
       this.toast('聊天已经切换，不能恢复旧聊天的变量', { type: 'warn' });
       return;
     }
+    if (entry.scope === 'character') {
+      const currentKey = getCharacterKey(getCharacterInfo());
+      if (entry.characterKey && entry.characterKey !== currentKey) {
+        this.toast('角色已经切换，不能恢复旧角色的变量', { type: 'warn' });
+        return;
+      }
+    }
     try {
       let data =
         entry.scope === 'chat'
           ? readChatVariables()
-          : readMessageVariables(entry.messageId, entry.swipeIndex);
+          : entry.scope === 'character'
+            ? readCharacterVariables()
+            : readMessageVariables(entry.messageId, entry.swipeIndex);
 
       if (entry.path.length === 0) {
         data = entry.kind === 'added' ? {} : clone(entry.oldValue);
@@ -2971,6 +3444,7 @@ export class VariablePanel {
       }
 
       if (entry.scope === 'chat') await writeChatVariables(data);
+      else if (entry.scope === 'character') await writeCharacterVariables(data);
       else await writeMessageVariables(entry.messageId, entry.swipeIndex, data);
 
       this.monitor.markLocalWrite();
@@ -2978,6 +3452,7 @@ export class VariablePanel {
 
       const viewing =
         (entry.scope === 'chat' && this.tab === 'chat') ||
+        (entry.scope === 'character' && this.tab === 'character') ||
         (entry.scope === 'message' &&
           this.tab === 'message' &&
           this.messageId === entry.messageId &&

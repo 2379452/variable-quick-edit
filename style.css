@@ -36,8 +36,8 @@ html.vqe-lock body {
   justify-content: center;
   padding: 20px;
   color: var(--vqe-text);
-  font-family: inherit;
-  font-size: 15px;
+  font-family: var(--vqe-font, inherit);
+  font-size: var(--vqe-font-size, 15px);
   line-height: 1.45;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
@@ -276,6 +276,27 @@ html.vqe-lock body {
   color: var(--vqe-text);
   background: var(--vqe-soft-2);
   box-shadow: inset 0 0 0 1px var(--vqe-border);
+}
+
+.vqe-filter-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  color: #101018;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1;
+  background: var(--vqe-accent);
+  border-radius: 99px;
+}
+
+.vqe-foot-actions .vqe-btn {
+  position: relative;
 }
 
 .vqe-tab-badge {
@@ -739,7 +760,7 @@ html.vqe-lock body {
   min-width: 0;
   max-width: 58%;
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: calc(var(--vqe-font-size, 15px) * 0.9);
   font-weight: 560;
   line-height: 1.3;
   white-space: nowrap;
@@ -751,7 +772,7 @@ html.vqe-lock body {
   margin-left: auto;
   overflow: hidden;
   color: var(--vqe-muted);
-  font-size: 12.5px;
+  font-size: calc(var(--vqe-font-size, 15px) * 0.84);
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
   text-align: right;
@@ -915,6 +936,115 @@ html.vqe-lock body {
   background: var(--vqe-soft-2);
 }
 
+/* 界面设置 / 变量过滤 */
+
+.vqe-settings {
+  padding-top: 2px;
+}
+
+.vqe-settings-section {
+  margin: 2px 0 6px;
+}
+
+.vqe-settings-section h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.vqe-settings-section .vqe-hint {
+  margin: 0;
+}
+
+.vqe-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--vqe-border);
+}
+
+.vqe-setting-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.vqe-setting-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.vqe-setting-copy span {
+  color: var(--vqe-muted);
+  font-size: 10.5px;
+}
+
+.vqe-setting-control {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
+.vqe-color-input {
+  width: 42px;
+  height: 32px;
+  padding: 2px;
+  background: var(--vqe-soft);
+  border: 1px solid var(--vqe-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.vqe-range {
+  width: 130px;
+  accent-color: var(--vqe-accent);
+}
+
+.vqe-range-value {
+  min-width: 38px;
+  color: var(--vqe-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.vqe-setting-field {
+  margin: 8px 0 12px;
+}
+
+.vqe-filter-sheet {
+  padding-top: 2px;
+}
+
+.vqe-filter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.vqe-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  background: var(--vqe-soft);
+  border-radius: 9px;
+}
+
+.vqe-filter-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* 变量监控 */
 
 .vqe-monitor {
@@ -1052,9 +1182,14 @@ html.vqe-lock body {
 }
 
 .vqe-monitor-scope {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--vqe-text);
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   opacity: 0.85;
 }
 
@@ -1646,7 +1781,7 @@ html.vqe-lock body {
   padding: 0 12px;
   color: var(--vqe-text);
   font: inherit;
-  font-size: 16px;
+  font-size: max(16px, var(--vqe-font-size, 15px));
   background: var(--vqe-soft);
   border: 1px solid var(--vqe-border);
   border-radius: 10px;
@@ -1751,7 +1886,7 @@ html.vqe-lock body {
 .vqe-hint {
   margin: 8px 0 0;
   color: var(--vqe-muted);
-  font-size: 11.5px;
+  font-size: calc(var(--vqe-font-size, 15px) * 0.77);
   line-height: 1.6;
 }
 
@@ -2157,7 +2292,8 @@ html.vqe-lock body {
 
   .vqe-tab {
     height: 42px;
-    font-size: 13.5px;
+    padding: 0 5px;
+    font-size: 12px;
   }
 
   .vqe-search-row {
@@ -2250,7 +2386,8 @@ html.vqe-lock body {
   }
 
   .vqe-foot {
-    padding: 7px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+    padding: 7px 10px calc(8px + env(safe-area-inset-bottom, 0px));
   }
 
   .vqe-foot-count {
@@ -2259,7 +2396,21 @@ html.vqe-lock body {
 
   .vqe-btn.small {
     height: 40px;
-    padding: 0 12px;
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .vqe-color-input {
+    width: 46px;
+    height: 36px;
+  }
+
+  .vqe-range {
+    width: 116px;
+  }
+
+  .vqe-setting-row {
+    gap: 8px;
   }
 
   .vqe-sheet {

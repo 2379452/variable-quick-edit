@@ -8,11 +8,14 @@
 import {
   clone,
   diffVariables,
+  getCharacterInfo,
+  getCharacterKey,
   getChatId,
   getSwipeInfo,
   hasOpenChat,
   latestMessageId,
   listMessages,
+  readCharacterVariables,
   readChatVariables,
   readMessageVariables,
   safeStringify,
@@ -32,6 +35,8 @@ export class VariableMonitor {
     this.latestKey = null;
     this.activeKey = null;
     this.activeMessage = null;
+    this.characterKey = '';
+    this.characterName = '';
 
     this.paused = false;
     this.timer = null;
@@ -66,6 +71,8 @@ export class VariableMonitor {
     this.latestKey = null;
     this.activeKey = null;
     this.activeMessage = null;
+    this.characterKey = '';
+    this.characterName = '';
     this.chatId = getChatId();
     this.captureBaselines();
     this.emit('reset');
@@ -101,6 +108,21 @@ export class VariableMonitor {
       } catch {
         /* ignore */
       }
+    }
+
+    try {
+      const info = getCharacterInfo();
+      if (info) {
+        const key = getCharacterKey(info);
+        this.characterKey = key;
+        this.characterName = info.name;
+        this.snapshots.set(`character:${key}`, clone(readCharacterVariables()));
+      } else {
+        this.characterKey = '';
+        this.characterName = '';
+      }
+    } catch {
+      /* ignore */
     }
   }
 
@@ -150,6 +172,8 @@ export class VariableMonitor {
         this.latestKey = null;
         this.activeKey = null;
         this.activeMessage = null;
+        this.characterKey = '';
+        this.characterName = '';
       }
       this.captureBaselines();
     }
@@ -189,6 +213,7 @@ export class VariableMonitor {
       this.pollChat(nextEntries);
       this.pollLatest(nextEntries);
       this.pollActive(nextEntries);
+      this.pollCharacter(nextEntries);
     } catch (error) {
       console.warn('[变量速改] 变量监控读取失败', error);
       return;
@@ -266,6 +291,53 @@ export class VariableMonitor {
     this.pushChanges(nextEntries, changes, { scope: 'message', messageId, swipeIndex });
   }
 
+  pollCharacter(nextEntries) {
+    const info = getCharacterInfo();
+    if (!info) {
+      if (this.characterKey) {
+        const previous = this.characterKey;
+        this.characterKey = '';
+        this.characterName = '';
+        this.snapshots.delete(`character:${previous}`);
+        this.entries = this.entries.filter(entry => entry.scope !== 'character');
+        this.emit('character');
+      }
+      return;
+    }
+    const key = getCharacterKey(info);
+
+    if (key !== this.characterKey) {
+      const previous = this.characterKey;
+      this.characterKey = key;
+      this.characterName = info.name;
+      this.snapshots.set(`character:${key}`, clone(readCharacterVariables()));
+      if (previous) this.snapshots.delete(`character:${previous}`);
+      this.entries = this.entries.filter(
+        entry => entry.scope !== 'character' || entry.characterKey === key,
+      );
+      this.emit('character');
+      return;
+    }
+
+    const data = clone(readCharacterVariables());
+    const before = this.snapshots.get(`character:${key}`);
+    if (!before) {
+      this.snapshots.set(`character:${key}`, data);
+      return;
+    }
+    if (safeStringify(before) === safeStringify(data)) return;
+
+    const changes = diffVariables(before, data);
+    this.snapshots.set(`character:${key}`, data);
+    this.pushChanges(nextEntries, changes, {
+      scope: 'character',
+      messageId: null,
+      swipeIndex: null,
+      characterKey: key,
+      characterName: info.name,
+    });
+  }
+
   pushChanges(target, changes, meta) {
     if (!changes.length) return;
     const at = Date.now();
@@ -279,6 +351,8 @@ export class VariableMonitor {
         scope: meta.scope,
         messageId: meta.messageId,
         swipeIndex: meta.swipeIndex,
+        characterKey: meta.characterKey ?? '',
+        characterName: meta.characterName ?? '',
         manual,
       });
     }

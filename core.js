@@ -346,6 +346,65 @@ export function writeChatVariables(data) {
   return save();
 }
 
+/* ------------------------------------------------------------------ */
+/* 角色变量                                                           */
+/* ------------------------------------------------------------------ */
+
+export function getCharacterInfo() {
+  const context = getContext();
+  const rawId = context.characterId ?? (hasWindow ? window.this_chid : undefined);
+  if (rawId === undefined || rawId === null || rawId === '' || rawId === -1) return null;
+
+  const list = context.characters || (hasWindow ? window.characters : undefined);
+  const character = Array.isArray(list) ? list[Number(rawId)] : undefined;
+  if (!character) return null;
+
+  return {
+    id: String(rawId),
+    name: character.name || '当前角色',
+    avatar: character.avatar || '',
+  };
+}
+
+export function getCharacterKey(info = getCharacterInfo()) {
+  if (!info) return '';
+  return info.avatar || `${info.id}:${info.name}`;
+}
+
+export function isCharacterWritable() {
+  const helper = getTavernHelper();
+  return Boolean(helper && typeof helper.replaceVariables === 'function');
+}
+
+export function readCharacterVariables() {
+  const helper = getTavernHelper();
+  if (helper && typeof helper.getVariables === 'function') {
+    try {
+      const value = helper.getVariables({ type: 'character' });
+      return isContainer(value) ? value : {};
+    } catch (error) {
+      console.warn('[变量速改] 酒馆助手读取角色变量失败，改用角色卡数据', error);
+    }
+  }
+
+  const info = getCharacterInfo();
+  if (!info) return {};
+  const context = getContext();
+  const list = context.characters || (hasWindow ? window.characters : undefined);
+  const character = Array.isArray(list) ? list[Number(info.id)] : undefined;
+  const value = character?.data?.extensions?.tavern_helper?.variables;
+  return isContainer(value) ? value : {};
+}
+
+export function writeCharacterVariables(data) {
+  const helper = getTavernHelper();
+  if (helper && typeof helper.replaceVariables === 'function') {
+    helper.replaceVariables(clone(data), { type: 'character' });
+    return;
+  }
+  throw new Error('保存角色变量需要酒馆助手（JS-Slash-Runner）');
+}
+
 export function readMessageVariables(messageId, swipeIndex) {
   const message = getMessage(messageId);
   if (!message) return {};
@@ -617,6 +676,7 @@ export class VariableStore {
     this.chatId = getChatId();
     this.messageId = null;
     this.swipeIndex = 0;
+    this.characterKey = '';
 
     this.data = {};
     this.baseline = safeStringify(this.data);
@@ -658,15 +718,18 @@ export class VariableStore {
     await this.flush();
 
     this.chatId = getChatId();
-    this.scope = scope === 'message' ? 'message' : 'chat';
+    this.scope = ['chat', 'message', 'character'].includes(scope) ? scope : 'chat';
     this.messageId = this.scope === 'message' ? Number(messageId) : null;
     this.swipeIndex = this.scope === 'message' ? Number(swipeIndex) || 0 : 0;
+    this.characterKey = this.scope === 'character' ? getCharacterKey(getCharacterInfo()) : '';
 
     let data = {};
     if (this.scope === 'message') {
       const info = getSwipeInfo(this.messageId);
       this.swipeIndex = clamp(this.swipeIndex, 0, Math.max(0, info.count - 1));
       data = readMessageVariables(this.messageId, this.swipeIndex);
+    } else if (this.scope === 'character') {
+      data = readCharacterVariables();
     } else {
       data = readChatVariables();
     }
@@ -679,6 +742,7 @@ export class VariableStore {
       messageId: this.messageId,
       swipeIndex: this.swipeIndex,
       chatId: this.chatId,
+      characterKey: this.characterKey,
     };
 
     this.dirty = false;
@@ -910,6 +974,16 @@ export class VariableStore {
       this.setStatus('error', new Error('聊天已切换，本次修改没有保存'));
       return;
     }
+    if (
+      context.scope === 'character' &&
+      context.characterKey &&
+      getCharacterKey(getCharacterInfo()) !== context.characterKey
+    ) {
+      this.dirty = false;
+      this.forceSave = false;
+      this.setStatus('error', new Error('角色已切换，本次修改没有保存'));
+      return;
+    }
 
     const snapshot = safeStringify(this.data);
     if (!this.forceSave && snapshot === this.baseline) {
@@ -924,6 +998,8 @@ export class VariableStore {
       try {
         if (context.scope === 'message') {
           await writeMessageVariables(context.messageId, context.swipeIndex, payload);
+        } else if (context.scope === 'character') {
+          await writeCharacterVariables(payload);
         } else {
           await writeChatVariables(payload);
         }
