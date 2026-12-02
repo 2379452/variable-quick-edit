@@ -16,7 +16,6 @@ import {
   latestMessageId,
   listMessages,
   readCharacterVariables,
-  readChatVariables,
   readMessageVariables,
   safeStringify,
 } from './core.js';
@@ -80,11 +79,6 @@ export class VariableMonitor {
 
   captureBaselines() {
     if (!hasOpenChat()) return;
-    try {
-      this.snapshots.set('chat', clone(readChatVariables()));
-    } catch {
-      /* ignore */
-    }
 
     try {
       const messages = listMessages();
@@ -210,7 +204,6 @@ export class VariableMonitor {
 
     const nextEntries = [];
     try {
-      this.pollChat(nextEntries);
       this.pollLatest(nextEntries);
       this.pollActive(nextEntries);
       this.pollCharacter(nextEntries);
@@ -227,20 +220,6 @@ export class VariableMonitor {
       this.entries.splice(0, this.entries.length - MAX_ENTRIES);
     }
     this.emit('entries', nextEntries.length);
-  }
-
-  pollChat(nextEntries) {
-    const data = clone(readChatVariables());
-    const before = this.snapshots.get('chat');
-    if (!before) {
-      this.snapshots.set('chat', data);
-      return;
-    }
-    if (safeStringify(before) === safeStringify(data)) return;
-
-    const changes = diffVariables(before, data);
-    this.snapshots.set('chat', data);
-    this.pushChanges(nextEntries, changes, { scope: 'chat', messageId: null, swipeIndex: null });
   }
 
   pollLatest(nextEntries) {

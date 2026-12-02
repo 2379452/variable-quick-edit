@@ -871,6 +871,29 @@ export class VariableStore {
     return [...path.slice(0, -1), finalKey];
   }
 
+  movePath(fromPath, toPath) {
+    if (!fromPath || fromPath.length === 0) throw new Error('不能移动根变量');
+    if (!toPath || toPath.length === 0) throw new Error('目标路径不能为空');
+    if (pathKey(fromPath) === pathKey(toPath)) return toPath;
+
+    if (
+      toPath.length > fromPath.length &&
+      fromPath.every((key, index) => key === toPath[index])
+    ) {
+      throw new Error('不能把变量移动到它自己的子级');
+    }
+    if (getAtPath(this.data, fromPath) === undefined) throw new Error('原变量不存在');
+    if (getAtPath(this.data, toPath) !== undefined) throw new Error('目标路径已经存在');
+
+    const label = `移动 ${fromPath[fromPath.length - 1]}`;
+    this.transaction(label, data => {
+      const value = getAtPath(data, fromPath);
+      deleteAtPath(data, fromPath);
+      setAtPath(data, toPath, value);
+    });
+    return toPath;
+  }
+
   remove(path) {
     if (!path || path.length === 0) throw new Error('不能删除根变量');
     const parent = getAtPath(this.data, path.slice(0, -1));

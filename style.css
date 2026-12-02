@@ -1016,6 +1016,67 @@ html.vqe-lock body {
   margin: 8px 0 12px;
 }
 
+.vqe-repair {
+  padding-top: 2px;
+}
+
+.vqe-repair-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  background: var(--vqe-soft);
+  border-radius: 9px;
+}
+
+.vqe-repair-info-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vqe-repair-info-row .vqe-label {
+  width: 62px;
+  flex: none;
+  margin: 0;
+}
+
+.vqe-repair-code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vqe-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vqe-repair-scope {
+  color: var(--vqe-muted);
+  font-size: 11px;
+}
+
+.vqe-repair-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  margin-bottom: 12px;
+  color: var(--vqe-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+  background: color-mix(in srgb, var(--vqe-warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vqe-warn) 22%, transparent);
+  border-radius: 9px;
+}
+
+.vqe-repair-suggestion strong {
+  color: var(--vqe-warn);
+  font-size: 11px;
+}
+
 .vqe-filter-sheet {
   padding-top: 2px;
 }
@@ -1263,8 +1324,91 @@ html.vqe-lock body {
   transform: rotate(90deg);
 }
 
+.vqe-monitor-section.is-warning {
+  border-color: color-mix(in srgb, var(--vqe-warn) 30%, transparent);
+  background: color-mix(in srgb, var(--vqe-warn) 6%, var(--vqe-soft));
+}
+
+.vqe-monitor-section.is-warning .vqe-monitor-section-icon {
+  color: var(--vqe-warn);
+  background: color-mix(in srgb, var(--vqe-warn) 14%, transparent);
+}
+
+.vqe-monitor-section.is-warning .vqe-monitor-section-count {
+  color: var(--vqe-warn);
+  background: color-mix(in srgb, var(--vqe-warn) 14%, transparent);
+}
+
 .vqe-monitor-section-body {
   padding: 0 7px 7px;
+}
+
+.vqe-repair-card {
+  margin-bottom: 5px;
+  padding: 10px;
+  background: color-mix(in srgb, var(--vqe-warn) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vqe-warn) 22%, transparent);
+  border-radius: 10px;
+}
+
+.vqe-repair-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vqe-repair-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vqe-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vqe-repair-label {
+  flex: none;
+  color: var(--vqe-muted);
+  font-size: 9.5px;
+  opacity: 0.8;
+}
+
+.vqe-repair-title {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.vqe-repair-actions {
+  display: flex;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.vqe-repair-btn {
+  height: 28px;
+  padding: 0 9px;
+  color: var(--vqe-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid var(--vqe-border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.vqe-repair-btn:hover {
+  color: var(--vqe-text);
+  background: var(--vqe-soft-2);
+}
+
+.vqe-repair-btn.is-primary {
+  color: var(--vqe-warn);
+  background: color-mix(in srgb, var(--vqe-warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--vqe-warn) 32%, transparent);
 }
 
 .vqe-monitor-section-empty {
@@ -1422,8 +1566,10 @@ html.vqe-lock body {
 .vqe-diff-tag {
   flex: none;
   padding: 1px 5px;
+  color: var(--vqe-muted);
   font-size: 9px;
   font-weight: 700;
+  background: var(--vqe-soft-2);
   border-radius: 4px;
 }
 

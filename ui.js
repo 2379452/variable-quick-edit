@@ -46,6 +46,7 @@ import {
   writeMessageVariables,
 } from './core.js';
 import { VariableMonitor } from './monitor.js';
+import { detectVariableIssues } from './repair.js';
 
 const MAX_ROWS = 600;
 
@@ -207,6 +208,9 @@ export class VariablePanel {
     this.monitorShowTechnical = false;
     this.monitorQueryTimer = null;
     this.monitorOpenSections = new Set();
+    this.ignoredRepairs = new Set();
+    this.repairIssues = [];
+    this.repairContext = null;
     this.expanded = new Set([pathKey([])]);
     this.expandedByKey = new Map();
 
@@ -1538,6 +1542,340 @@ export class VariablePanel {
     return top.startsWith('_') || TECHNICAL_TOP_KEYS.has(top) || pathToText(entry.path).includes('_post_process');
   }
 
+  collectRepairContexts() {
+    const contexts = [];
+    const seen = new Set();
+    const add = context => {
+      const key = `${context.scope}|${context.messageId ?? ''}|${context.swipeIndex ?? ''}|${context.characterKey ?? ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      contexts.push(context);
+    };
+
+    const parseMessageKey = key => {
+      const [kind, messageId, swipeIndex] = String(key || '').split(':');
+      if (kind !== 'message') return null;
+      return { messageId: Number(messageId), swipeIndex: Number(swipeIndex) };
+    };
+
+    if (this.monitor.latestKey) {
+      const parsed = parseMessageKey(this.monitor.latestKey);
+      const data = this.monitor.snapshots.get(this.monitor.latestKey);
+      if (parsed && isContainer(data)) {
+        add({
+          scope: 'message',
+          ...parsed,
+          label: `第 ${parsed.messageId + 1} 楼`,
+          data,
+        });
+      }
+    }
+
+    if (this.monitor.activeMessage && this.monitor.activeKey !== this.monitor.latestKey) {
+      const { messageId, swipeIndex } = this.monitor.activeMessage;
+      const data = this.monitor.snapshots.get(this.monitor.activeKey);
+      if (isContainer(data)) {
+        add({
+          scope: 'message',
+          messageId,
+          swipeIndex,
+          label: `第 ${messageId + 1} 楼`,
+          data,
+        });
+      }
+    }
+
+    if (this.monitor.characterKey) {
+      const data = this.monitor.snapshots.get(`character:${this.monitor.characterKey}`);
+      if (isContainer(data)) {
+        add({
+          scope: 'character',
+          messageId: null,
+          swipeIndex: null,
+          characterKey: this.monitor.characterKey,
+          label: this.monitor.characterName || '当前角色',
+          data,
+        });
+      }
+    }
+
+    return contexts;
+  }
+
+  collectRepairIssues() {
+    const issues = [];
+    const seen = new Set();
+    for (const context of this.collectRepairContexts()) {
+      const entries = this.monitor.entries.filter(entry => {
+        if (entry.scope !== context.scope) return false;
+        if (context.scope === 'message') {
+          return (
+            entry.messageId === context.messageId &&
+            entry.swipeIndex === context.swipeIndex
+          );
+        }
+        return true;
+      });
+      const found = detectVariableIssues(context.data, {
+        scope: context.scope,
+        messageId: context.messageId,
+        swipeIndex: context.swipeIndex,
+        label: context.label,
+        entries,
+      });
+      for (const issue of found) {
+        if (seen.has(issue.id)) continue;
+        if (this.ignoredRepairs.has(issue.id)) continue;
+        if (this.isPathHidden(issue.path, issue.scope)) continue;
+        seen.add(issue.id);
+        issues.push(issue);
+      }
+    }
+    return issues;
+  }
+
+  openRepairSheet(issue) {
+    const body = el('div', { className: 'vqe-repair' });
+    const targetPath = issue.targetPath || issue.path;
+    const isSet = issue.repairKind === 'set';
+    const isUnwrap = issue.repairKind === 'unwrap';
+
+    body.append(
+      el('div', { className: 'vqe-repair-info' }, [
+        el('div', { className: 'vqe-repair-info-row' }, [
+          el('span', { className: 'vqe-label', text: '当前变量' }),
+          el('code', { className: 'vqe-repair-code', text: pathToText(issue.path) }),
+        ]),
+        el('div', { className: 'vqe-repair-info-row' }, [
+          el('span', { className: 'vqe-label', text: '当前值' }),
+          el('code', { className: 'vqe-repair-code', text: previewOf(issue.value) }),
+        ]),
+        el('div', { className: 'vqe-repair-info-row' }, [
+          el('span', { className: 'vqe-label', text: '所在位置' }),
+          el('span', { className: 'vqe-repair-scope', text: issue.label }),
+        ]),
+      ]),
+      el('div', { className: 'vqe-repair-suggestion' }, [
+        el('strong', { text: '修复意见' }),
+        el('span', { text: issue.suggestion }),
+      ]),
+    );
+
+    let targetInput = null;
+    if (!isSet) {
+      const field = el('div', { className: 'vqe-field' }, [
+        el('label', { className: 'vqe-label', text: isUnwrap ? '提升到哪一层' : '修复后的路径' }),
+      ]);
+      targetInput = el('input', {
+        className: 'vqe-input',
+        type: 'text',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': '修复后的路径',
+      });
+      targetInput.value = pathToText(targetPath);
+      targetInput.readOnly = isUnwrap;
+      const preview = el('p', { className: 'vqe-hint' });
+      const updatePreview = () => {
+        const parts = parsePathText(targetInput.value);
+        preview.textContent = parts.length
+          ? `修复后会变成：${parts.map(String).join(' › ')}`
+          : '目标路径不能为空';
+      };
+      targetInput.addEventListener('input', updatePreview);
+      updatePreview();
+      field.append(targetInput, preview);
+      body.append(field);
+    }
+
+    let valueInput = null;
+    if (isSet) {
+      const field = el('div', { className: 'vqe-field' }, [
+        el('label', { className: 'vqe-label', text: '修复后的值' }),
+      ]);
+      valueInput = el('input', {
+        className: 'vqe-input',
+        type: 'text',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': '修复后的值',
+      });
+      valueInput.value = String(issue.targetValue ?? '');
+      field.append(valueInput);
+      body.append(field);
+    }
+
+    const error = el('div', { className: 'vqe-field-error', hidden: true });
+    body.append(error);
+
+    this.repairContext = { issue, targetInput, valueInput, error };
+
+    this.openSheet({
+      kind: 'repair',
+      title: '修复变量',
+      subtitle: issue.title,
+      body,
+      footer: [
+        makeButton('取消', { action: 'sheet-close' }),
+        makeButton('应用修复', { action: 'repair-apply', primary: true, icon: 'check' }),
+      ],
+      focus: Boolean(targetInput || valueInput),
+    });
+  }
+
+  async writeRepairData(issue, data) {
+    if (issue.scope === 'message') {
+      await writeMessageVariables(issue.messageId, issue.swipeIndex, data);
+    } else if (issue.scope === 'character') {
+      await writeCharacterVariables(data);
+    } else {
+      throw new Error('这个范围不支持修复');
+    }
+  }
+
+  async applyRepair() {
+    const context = this.repairContext;
+    if (!context) return;
+    const { issue, targetInput, valueInput, error } = context;
+    const fail = message => {
+      error.hidden = false;
+      error.textContent = message;
+    };
+
+    try {
+      const data =
+        issue.scope === 'message'
+          ? readMessageVariables(issue.messageId, issue.swipeIndex)
+          : readCharacterVariables();
+      const before = clone(data);
+
+      if (issue.repairKind === 'unwrap') {
+        const wrapper = getAtPath(data, issue.path);
+        const parentPath = issue.targetPath || issue.path.slice(0, -1);
+        const parent = getAtPath(data, parentPath);
+        if (!isContainer(wrapper) || !isContainer(parent)) {
+          fail('当前变量结构已经变化，请重新检测');
+          return;
+        }
+        for (const [key] of entriesOf(wrapper)) {
+          if (Object.prototype.hasOwnProperty.call(parent, key)) {
+            fail(`目标层级已经有「${key}」，请先处理冲突`);
+            return;
+          }
+        }
+        for (const [key, value] of entriesOf(wrapper)) {
+          setAtPath(data, [...parentPath, key], value);
+        }
+        deleteAtPath(data, issue.path);
+      } else if (issue.repairKind === 'set') {
+        const text = valueInput?.value.trim() ?? '';
+        if (text === '') {
+          fail('请输入修复后的值');
+          return;
+        }
+        let nextValue;
+        if (issue.kind === 'number_as_string') {
+          const number = Number(text);
+          if (!Number.isFinite(number)) {
+            fail('这里需要一个数字');
+            return;
+          }
+          nextValue = number;
+        } else {
+          try {
+            nextValue = JSON.parse(text);
+          } catch {
+            nextValue = text;
+          }
+        }
+        if (getAtPath(data, issue.path) === undefined) {
+          fail('这个变量已经不存在了');
+          return;
+        }
+        setAtPath(data, issue.path, nextValue);
+      } else {
+        const nextPath = parsePathText(targetInput?.value || '');
+        if (nextPath.length === 0) {
+          fail('目标路径不能为空');
+          return;
+        }
+        if (pathKey(nextPath) === pathKey(issue.path)) {
+          fail('目标路径和当前路径相同');
+          return;
+        }
+        if (getAtPath(data, issue.path) === undefined) {
+          fail('这个变量已经不存在了');
+          return;
+        }
+        if (getAtPath(data, nextPath) !== undefined) {
+          fail('目标路径已经存在，请换一个路径或先清理目标');
+          return;
+        }
+        const value = getAtPath(data, issue.path);
+        deleteAtPath(data, issue.path);
+        setAtPath(data, nextPath, value);
+      }
+
+      await this.writeRepairData(issue, data);
+      this.monitor.markLocalWrite();
+      this.monitor.poll();
+
+      const viewing =
+        (issue.scope === 'message' &&
+          this.tab === 'message' &&
+          this.messageId === issue.messageId &&
+          this.swipeIndex === issue.swipeIndex) ||
+        (issue.scope === 'character' && this.tab === 'character');
+      if (viewing) await this.loadCurrent();
+
+      await this.closeSheet({ silent: true });
+      if (this.tab === 'monitor') this.renderMonitor();
+      this.toast(`已修复 ${compactPath(issue.path)}`, {
+        type: 'success',
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            try {
+              await this.writeRepairData(issue, before);
+              this.monitor.markLocalWrite();
+              this.monitor.poll();
+              if (viewing) await this.loadCurrent();
+              this.toast('已撤销修复', { type: 'info' });
+            } catch (errorObject) {
+              this.toast(errorObject.message || '撤销修复失败', { type: 'error' });
+            }
+          },
+        },
+      });
+    } catch (errorObject) {
+      fail(errorObject.message || '修复失败');
+    }
+  }
+
+  async locateRepairIssue(issue) {
+    if (issue.scope === 'message') {
+      if (!this.messages.some(message => message.id === issue.messageId)) {
+        this.toast('这条问题所在的楼层已经不存在了', { type: 'warn' });
+        return;
+      }
+      if (this.tab !== 'message') await this.setTab('message');
+      if (this.messageId !== issue.messageId) {
+        await this.selectFloor(issue.messageId, { follow: false });
+      }
+      if (this.swipeIndex !== issue.swipeIndex) {
+        await this.selectSwipe(issue.swipeIndex);
+      }
+    } else if (this.tab !== 'character') {
+      await this.setTab('character');
+    }
+
+    if (getAtPath(this.store.data, issue.path) === undefined) {
+      this.toast('这个变量已经不存在了', { type: 'warn' });
+      return;
+    }
+    this.openEditor(issue.path);
+  }
+
   renderMonitor() {
     if (!this.tree) return;
     const scrollTop = this.body ? this.body.scrollTop : 0;
@@ -1557,7 +1895,6 @@ export class VariablePanel {
 
     const wrap = el('div', { className: 'vqe-monitor' });
 
-    const chatSnapshot = this.monitor.snapshots.get('chat');
     const latestSnapshot = this.monitor.latestKey
       ? this.monitor.snapshots.get(this.monitor.latestKey)
       : null;
@@ -1565,7 +1902,6 @@ export class VariablePanel {
       ? this.monitor.snapshots.get(`character:${this.monitor.characterKey}`)
       : null;
     const summaryParts = [];
-    if (chatSnapshot) summaryParts.push(`聊天 ${getRootCount(chatSnapshot)}`);
     if (latestSnapshot) summaryParts.push(`楼层 ${getRootCount(latestSnapshot)}`);
     if (characterSnapshot) summaryParts.push(`角色 ${getRootCount(characterSnapshot)}`);
     const summary = summaryParts.length ? summaryParts.join(' · ') : '每 2 秒检查一次';
@@ -1633,17 +1969,20 @@ export class VariablePanel {
     const tools = el('div', { className: 'vqe-monitor-tools' }, [filter, technicalLabel]);
 
     const list = el('div', { className: 'vqe-monitor-sections' });
-    const allEntries = [...this.monitor.entries].reverse();
+    const allEntries = [...this.monitor.entries].reverse().filter(entry => entry.scope !== 'chat');
     const query = this.monitorQuery.toLowerCase();
     const entries = allEntries.filter(entry => {
       if (this.isPathHidden(entry.path, entry.scope || 'chat')) return false;
       if (!this.monitorShowTechnical && this.isTechnicalEntry(entry)) return false;
       if (!query) return true;
-      const text = `${pathToText(entry.path)} ${previewOf(entry.oldValue)} ${previewOf(entry.newValue)}`.toLowerCase();
+      const text = `${pathToText(entry.path)} ${previewOf(entry.newValue)}`.toLowerCase();
       return text.includes(query);
     });
 
-    if (allEntries.length === 0) {
+    const repairIssues = this.collectRepairIssues();
+    this.repairIssues = repairIssues;
+
+    if (allEntries.length === 0 && repairIssues.length === 0) {
       list.append(
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('bell', 26)]),
@@ -1651,7 +1990,7 @@ export class VariablePanel {
           el('span', { text: 'AI 更新变量、脚本写入或你手动修改后，会在这里留下记录。' }),
         ]),
       );
-    } else if (entries.length === 0) {
+    } else if (entries.length === 0 && repairIssues.length === 0) {
       list.append(
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('search', 26)]),
@@ -1668,29 +2007,32 @@ export class VariablePanel {
       list.append(
         el('div', {
           className: 'vqe-monitor-section-hint',
-          text: '变化按聊天 / 楼层 / 角色分成三组，点开一组查看详情。',
+          text: '待修复单独列出；楼层 / 角色变化点开分组查看。',
         }),
       );
 
       for (const section of [
-        { key: 'chat', title: '聊天变量', icon: 'chat' },
+        { key: 'repair', title: '待修复变量', icon: 'warning' },
         { key: 'message', title: '楼层变量', icon: 'layers' },
         { key: 'character', title: '角色变量', icon: 'user' },
       ]) {
-        const scopeEntries = entries.filter(entry => entry.scope === section.key);
+        const isRepair = section.key === 'repair';
+        const scopeEntries = isRepair ? [] : entries.filter(entry => entry.scope === section.key);
         const open = this.monitorOpenSections.has(section.key);
         const first = scopeEntries[0];
-        const subtitle =
-          section.key === 'chat'
-            ? '当前聊天的变量'
-            : section.key === 'character'
-              ? first?.characterName || '当前角色'
-              : first
-                ? `最近第 ${first.messageId + 1} 楼 · Swipe ${first.swipeIndex + 1}`
-                : '当前楼层变量';
+        const countValue = isRepair ? repairIssues.length : scopeEntries.length;
+        const subtitle = isRepair
+          ? repairIssues.length > 0
+            ? `发现 ${repairIssues.length} 个可能的问题`
+            : '没有发现明显问题'
+          : section.key === 'character'
+            ? first?.characterName || '当前角色'
+            : first
+              ? `最近第 ${first.messageId + 1} 楼 · Swipe ${first.swipeIndex + 1}`
+              : '当前楼层变量';
 
         const card = el('div', {
-          className: `vqe-monitor-section${open ? ' is-open' : ''}`,
+          className: `vqe-monitor-section${open ? ' is-open' : ''}${isRepair && repairIssues.length > 0 ? ' is-warning' : ''}`,
         });
         const header = el('button', {
           type: 'button',
@@ -1708,7 +2050,7 @@ export class VariablePanel {
         ]);
         const count = el('span', {
           className: 'vqe-monitor-section-count',
-          text: String(scopeEntries.length),
+          text: String(countValue),
         });
         const caret = el('span', { className: 'vqe-monitor-section-caret' }, [
           iconNode('chevron', 14),
@@ -1718,7 +2060,18 @@ export class VariablePanel {
 
         if (open) {
           const bodyEl = el('div', { className: 'vqe-monitor-section-body' });
-          if (scopeEntries.length === 0) {
+          if (isRepair) {
+            if (repairIssues.length === 0) {
+              bodyEl.append(
+                el('div', {
+                  className: 'vqe-monitor-section-empty',
+                  text: '没有发现明显的路径或类型问题。',
+                }),
+              );
+            } else {
+              for (const issue of repairIssues) bodyEl.append(this.makeRepairCard(issue));
+            }
+          } else if (scopeEntries.length === 0) {
             bodyEl.append(
               el('div', {
                 className: 'vqe-monitor-section-empty',
@@ -1737,6 +2090,46 @@ export class VariablePanel {
     wrap.append(head, tools, list);
     this.tree.append(wrap);
     if (this.body) this.body.scrollTop = scrollTop;
+  }
+
+  makeRepairCard(issue) {
+    const card = el('div', { className: 'vqe-repair-card' });
+    const head = el('div', { className: 'vqe-repair-card-head' }, [
+      el('span', { className: `vqe-type vqe-type-${issue.type || 'null'}`, text: typeGlyph(issue.type || 'null') }),
+      el('span', {
+        className: 'vqe-repair-path',
+        title: pathToText(issue.path),
+        text: compactPath(issue.path, 6),
+      }),
+      el('span', { className: 'vqe-repair-label', text: issue.label }),
+    ]);
+    const title = el('div', { className: 'vqe-repair-title', text: issue.title });
+    const suggestion = el('div', { className: 'vqe-repair-suggestion', text: issue.suggestion });
+    const actions = el('div', { className: 'vqe-repair-actions' });
+    const fix = el('button', {
+      type: 'button',
+      className: 'vqe-repair-btn is-primary',
+      text: '修复',
+      'data-act': 'repair-open',
+    });
+    fix.dataset.id = issue.id;
+    const locate = el('button', {
+      type: 'button',
+      className: 'vqe-repair-btn',
+      text: '定位',
+      'data-act': 'repair-locate',
+    });
+    locate.dataset.id = issue.id;
+    const ignore = el('button', {
+      type: 'button',
+      className: 'vqe-repair-btn',
+      text: '忽略',
+      'data-act': 'repair-ignore',
+    });
+    ignore.dataset.id = issue.id;
+    actions.append(fix, locate, ignore);
+    card.append(head, title, suggestion, actions);
+    return card;
   }
 
   appendMonitorGroups(container, entries) {
@@ -1780,7 +2173,7 @@ export class VariablePanel {
   }
 
   makeMonitorEntry(entry) {
-    const type = typeOf(entry.kind === 'removed' ? entry.oldValue : entry.newValue);
+    const type = entry.kind === 'removed' ? 'null' : typeOf(entry.newValue);
     const row = el('div', { className: 'vqe-monitor-entry' });
     row.dataset.id = String(entry.id);
 
@@ -1801,15 +2194,9 @@ export class VariablePanel {
 
     const diff = el('div', { className: 'vqe-monitor-diff' });
     const fullTitle = () => {
+      if (entry.kind === 'removed') return '变量已删除';
       try {
-        return JSON.stringify(
-          {
-            old: entry.oldValue,
-            new: entry.newValue,
-          },
-          null,
-          2,
-        );
+        return JSON.stringify(entry.newValue, null, 2);
       } catch {
         return '';
       }
@@ -1821,20 +2208,12 @@ export class VariablePanel {
         el('span', { className: 'vqe-diff-new', text: previewOf(entry.newValue) }),
       );
     } else if (entry.kind === 'removed') {
-      diff.append(
-        el('span', { className: 'vqe-diff-tag is-remove', text: '删除' }),
-        el('span', { className: 'vqe-diff-old', text: previewOf(entry.oldValue) }),
-      );
+      diff.append(el('span', { className: 'vqe-diff-tag is-remove', text: '已删除' }));
     } else {
       diff.append(
-        el('span', { className: 'vqe-diff-old', text: previewOf(entry.oldValue) }),
-        el('span', { className: 'vqe-diff-arrow', text: '→' }),
+        el('span', { className: 'vqe-diff-tag', text: '修改后' }),
         el('span', { className: 'vqe-diff-new', text: previewOf(entry.newValue) }),
       );
-      if (typeof entry.delta === 'number' && entry.delta !== 0) {
-        const sign = entry.delta > 0 ? '+' : '';
-        diff.append(el('span', { className: 'vqe-diff-delta', text: `${sign}${entry.delta}` }));
-      }
     }
     diff.title = fullTitle();
 
@@ -1854,7 +2233,7 @@ export class VariablePanel {
       className: 'vqe-monitor-btn',
       'data-act': 'monitor-restore',
       text: '恢复',
-      title: '恢复变化前的值',
+      title: '回退这次修改',
     });
     restore.dataset.id = String(entry.id);
     actions.append(locate, restore);
@@ -3110,7 +3489,8 @@ export class VariablePanel {
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
         el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
         el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
-        el('li', { text: '变量监控：按聊天 / 楼层 / 角色分成三组，点开查看，可一键恢复旧值。' }),
+        el('li', { text: '变量监控：按「待修复 / 楼层 / 角色」分组，点开查看；不再抓取聊天变量。' }),
+        el('li', { text: '待修复变量：提示键名带点、空白键名、重复层级、status_current_variables 前缀、数字变字符串，可手动修复。' }),
         el('li', { text: '被「过滤」隐藏的变量，不会出现在变量监控里。' }),
         el('li', { text: '监控里的「技术项」默认隐藏，打开后可以看到 schema、缓存等变化。' }),
         el('li', { text: '读写走酒馆助手的变量接口，与它的变量管理器保持同一份数据。' }),
@@ -3222,6 +3602,27 @@ export class VariablePanel {
         this.monitorQuery = '';
         this.monitorShowTechnical = false;
         this.renderMonitor();
+        return;
+      case 'repair-open': {
+        const issue = this.repairIssues.find(item => item.id === element.dataset.id);
+        if (issue) this.openRepairSheet(issue);
+        return;
+      }
+      case 'repair-locate': {
+        const issue = this.repairIssues.find(item => item.id === element.dataset.id);
+        if (issue) this.locateRepairIssue(issue);
+        return;
+      }
+      case 'repair-ignore': {
+        if (element.dataset.id) {
+          this.ignoredRepairs.add(element.dataset.id);
+          this.renderMonitor();
+          this.toast('本次会话已忽略这条提示', { type: 'info' });
+        }
+        return;
+      }
+      case 'repair-apply':
+        this.applyRepair();
         return;
       case 'monitor-locate': {
         const entry = this.monitor.getEntry(element.dataset.id);
