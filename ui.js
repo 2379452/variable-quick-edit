@@ -195,8 +195,8 @@ export class VariablePanel {
 
     this.mounted = false;
     this.isOpen = false;
-    const savedTab = storageGet('tab', 'chat');
-    this.tab = ['chat', 'message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'chat';
+    const savedTab = storageGet('tab', 'message');
+    this.tab = ['message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'message';
     this.search = '';
     this.searchTimer = null;
     this.uiSettings = this.loadUiSettings();
@@ -262,7 +262,7 @@ export class VariablePanel {
             <div class="vqe-logo">${iconHTML('sliders', 20)}</div>
             <div class="vqe-brand-text">
               <h2 class="vqe-title" id="vqe-title">变量速改</h2>
-              <p class="vqe-subtitle">酒馆助手 · 聊天 / 楼层 / 角色 / 监控</p>
+              <p class="vqe-subtitle">酒馆助手 · 楼层 / 角色 / 监控</p>
             </div>
           </div>
           <div class="vqe-head-actions">
@@ -274,8 +274,7 @@ export class VariablePanel {
         </header>
 
         <div class="vqe-tabs" role="tablist" aria-label="变量范围">
-          <button class="vqe-tab is-active" type="button" role="tab" data-tab="chat" aria-selected="true">聊天变量</button>
-          <button class="vqe-tab" type="button" role="tab" data-tab="message" aria-selected="false">楼层变量</button>
+          <button class="vqe-tab is-active" type="button" role="tab" data-tab="message" aria-selected="true">楼层变量</button>
           <button class="vqe-tab" type="button" role="tab" data-tab="character" aria-selected="false">角色变量</button>
           <button class="vqe-tab" type="button" role="tab" data-tab="monitor" aria-selected="false">
             变量监控
@@ -399,7 +398,8 @@ export class VariablePanel {
     this.updateViewportVars();
 
     const savedTab = storageGet('tab', this.tab);
-    if (['chat', 'message', 'character', 'monitor'].includes(savedTab)) this.tab = savedTab;
+    if (['message', 'character', 'monitor'].includes(savedTab)) this.tab = savedTab;
+    else this.tab = 'message';
     this.refreshMessages();
 
     if (this.tab === 'message') {
@@ -3484,8 +3484,9 @@ export class VariablePanel {
         el('li', { text: '点一行：对象/数组展开，普通值打开编辑。' }),
         el('li', { text: '搜索：支持变量名、值和点路径，例如 stat_data.主角.金钱。' }),
         el('li', { text: '数字：可直接输入，或用 − / +、±10 快速调整。' }),
+        el('li', { text: '只管理楼层变量和角色变量；聊天变量标签页已移除。' }),
         el('li', { text: '楼层变量：先选楼层，再选 swipe；历史楼层不会自动同步到最新楼。' }),
-        el('li', { text: '角色变量：第三个标签，读写角色卡自己的变量。' }),
+        el('li', { text: '角色变量：读写角色卡自己的变量。' }),
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
         el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
         el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
