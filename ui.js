@@ -168,6 +168,21 @@ function formatTime(timestamp) {
   }
 }
 
+function monitorPreviewOf(value) {
+  if (typeof value === 'string') {
+    return value.length > 300 ? `${value.slice(0, 300)}…` : value || '""';
+  }
+  if (isContainer(value)) {
+    try {
+      const text = JSON.stringify(value, null, 2);
+      return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+    } catch {
+      return previewOf(value);
+    }
+  }
+  return previewOf(value);
+}
+
 function compactPath(path, maxSegments = 4) {
   const segments = (path || []).map(String);
   if (segments.length === 0) return '根变量';
@@ -1571,20 +1586,6 @@ export class VariablePanel {
       }
     }
 
-    if (this.monitor.activeMessage && this.monitor.activeKey !== this.monitor.latestKey) {
-      const { messageId, swipeIndex } = this.monitor.activeMessage;
-      const data = this.monitor.snapshots.get(this.monitor.activeKey);
-      if (isContainer(data)) {
-        add({
-          scope: 'message',
-          messageId,
-          swipeIndex,
-          label: `第 ${messageId + 1} 楼`,
-          data,
-        });
-      }
-    }
-
     if (this.monitor.characterKey) {
       const data = this.monitor.snapshots.get(`character:${this.monitor.characterKey}`);
       if (isContainer(data)) {
@@ -1876,6 +1877,12 @@ export class VariablePanel {
     this.openEditor(issue.path);
   }
 
+  currentMonitorFloor() {
+    const [kind, messageId, swipeIndex] = String(this.monitor.latestKey || '').split(':');
+    if (kind !== 'message') return null;
+    return { messageId: Number(messageId), swipeIndex: Number(swipeIndex) };
+  }
+
   renderMonitor() {
     if (!this.tree) return;
     const scrollTop = this.body ? this.body.scrollTop : 0;
@@ -1969,13 +1976,23 @@ export class VariablePanel {
     const tools = el('div', { className: 'vqe-monitor-tools' }, [filter, technicalLabel]);
 
     const list = el('div', { className: 'vqe-monitor-sections' });
+    const currentFloor = this.currentMonitorFloor();
     const allEntries = [...this.monitor.entries].reverse().filter(entry => entry.scope !== 'chat');
     const query = this.monitorQuery.toLowerCase();
     const entries = allEntries.filter(entry => {
-      if (this.isPathHidden(entry.path, entry.scope || 'chat')) return false;
+      if (entry.scope === 'message') {
+        if (
+          !currentFloor ||
+          entry.messageId !== currentFloor.messageId ||
+          entry.swipeIndex !== currentFloor.swipeIndex
+        ) {
+          return false;
+        }
+      }
+      if (this.isPathHidden(entry.path, entry.scope || 'message')) return false;
       if (!this.monitorShowTechnical && this.isTechnicalEntry(entry)) return false;
       if (!query) return true;
-      const text = `${pathToText(entry.path)} ${previewOf(entry.newValue)}`.toLowerCase();
+      const text = `${pathToText(entry.path)} ${monitorPreviewOf(entry.newValue)}`.toLowerCase();
       return text.includes(query);
     });
 
@@ -2136,11 +2153,10 @@ export class VariablePanel {
     const groups = [];
     let current = null;
     for (const entry of entries) {
-      const key = `${entry.at}|${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
+      const key = `${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
       if (!current || current.key !== key) {
         current = {
           key,
-          at: entry.at,
           scope: entry.scope,
           messageId: entry.messageId,
           swipeIndex: entry.swipeIndex,
@@ -2162,7 +2178,6 @@ export class VariablePanel {
             : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
       groupEl.append(
         el('div', { className: 'vqe-monitor-group-head' }, [
-          el('span', { className: 'vqe-monitor-time', text: formatTime(group.at) }),
           el('span', { className: 'vqe-monitor-scope', text: scopeText }),
           el('span', { className: 'vqe-monitor-group-count', text: `${group.items.length} 项` }),
         ]),
@@ -2205,14 +2220,14 @@ export class VariablePanel {
     if (entry.kind === 'added') {
       diff.append(
         el('span', { className: 'vqe-diff-tag is-add', text: '新增' }),
-        el('span', { className: 'vqe-diff-new', text: previewOf(entry.newValue) }),
+        el('span', { className: 'vqe-diff-new', text: monitorPreviewOf(entry.newValue) }),
       );
     } else if (entry.kind === 'removed') {
       diff.append(el('span', { className: 'vqe-diff-tag is-remove', text: '已删除' }));
     } else {
       diff.append(
         el('span', { className: 'vqe-diff-tag', text: '修改后' }),
-        el('span', { className: 'vqe-diff-new', text: previewOf(entry.newValue) }),
+        el('span', { className: 'vqe-diff-new', text: monitorPreviewOf(entry.newValue) }),
       );
     }
     diff.title = fullTitle();
@@ -3490,7 +3505,7 @@ export class VariablePanel {
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
         el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
         el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
-        el('li', { text: '变量监控：按「待修复 / 楼层 / 角色」分组，点开查看；不再抓取聊天变量。' }),
+        el('li', { text: '变量监控：只显示当前楼层的楼层变化和角色变化，不显示时间戳；修改结果最多显示 3 行。' }),
         el('li', { text: '待修复变量：提示键名带点、空白键名、重复层级、status_current_variables 前缀、数字变字符串，可手动修复。' }),
         el('li', { text: '被「过滤」隐藏的变量，不会出现在变量监控里。' }),
         el('li', { text: '监控里的「技术项」默认隐藏，打开后可以看到 schema、缓存等变化。' }),

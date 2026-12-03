@@ -1522,13 +1522,14 @@ html.vqe-lock body {
 
 .vqe-monitor-diff {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
   margin-top: 4px;
   overflow: hidden;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.5;
+  white-space: normal;
 }
 
 .vqe-diff-old {
@@ -1546,11 +1547,25 @@ html.vqe-lock body {
 }
 
 .vqe-diff-new {
-  max-width: 45%;
+  display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
   overflow: hidden;
   color: var(--vqe-text);
   font-weight: 560;
-  text-overflow: ellipsis;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  text-overflow: clip;
+}
+
+.vqe-diff-tag {
+  margin-top: 1px;
 }
 
 .vqe-diff-delta {
