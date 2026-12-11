@@ -2056,43 +2056,6 @@ export class VariablePanel {
 
     const wrap = el('div', { className: 'vqe-monitor' });
 
-    const latestSnapshot = this.monitor.latestKey
-      ? this.monitor.snapshots.get(this.monitor.latestKey)
-      : null;
-    const characterSnapshot = this.monitor.characterKey
-      ? this.monitor.snapshots.get(`character:${this.monitor.characterKey}`)
-      : null;
-    const summaryParts = [];
-    if (latestSnapshot) summaryParts.push(`楼层 ${getRootCount(latestSnapshot)}`);
-    if (characterSnapshot) summaryParts.push(`角色 ${getRootCount(characterSnapshot)}`);
-    const summary = summaryParts.length ? summaryParts.join(' · ') : '每 2 秒检查一次';
-
-    const status = el('div', { className: `vqe-monitor-status${this.monitor.paused ? ' is-paused' : ''}` });
-    status.append(
-      el('span', { className: 'vqe-dot' }),
-      el('div', { className: 'vqe-monitor-status-text' }, [
-        el('strong', { text: this.monitor.paused ? '已暂停' : '监控中' }),
-        el('span', {
-          text: this.monitor.paused ? '恢复后从当前值重新对比' : summary,
-        }),
-      ]),
-    );
-
-    const actions = el('div', { className: 'vqe-monitor-actions' }, [
-      makeButton(this.monitor.paused ? '继续' : '暂停', {
-        action: 'monitor-toggle',
-        icon: this.monitor.paused ? 'play' : 'pause',
-        className: 'vqe-btn small',
-      }),
-      makeButton('清空', {
-        action: 'monitor-clear',
-        icon: 'trash',
-        className: 'vqe-btn small',
-      }),
-    ]);
-
-    const head = el('div', { className: 'vqe-monitor-head' }, [status, actions]);
-
     const filter = el('input', {
       className: 'vqe-input vqe-monitor-filter',
       type: 'text',
@@ -2275,7 +2238,7 @@ export class VariablePanel {
       }
     }
 
-    wrap.append(head, tools, list);
+    wrap.append(tools, list);
     this.tree.append(wrap);
     if (this.body) this.body.scrollTop = scrollTop;
   }
@@ -2481,20 +2444,15 @@ export class VariablePanel {
     if (!this.statusEl) return;
 
     if (this.tab === 'monitor') {
-      const paused = this.monitor.paused;
-      this.statusEl.dataset.state = paused ? 'paused' : 'monitor';
+      this.statusEl.dataset.state = 'monitor';
       this.statusText.textContent = !hasOpenChat()
         ? '等待打开聊天'
-        : paused
-          ? '监控已暂停'
-          : `监控中 · ${this.monitor.entries.length} 条记录`;
+        : `${this.monitor.entries.length} 条记录`;
       this.statusEl.tabIndex = -1;
       this.statusEl.setAttribute('role', 'status');
       this.statusEl.title = !hasOpenChat()
         ? '打开聊天后开始监控'
-        : paused
-          ? '点「继续」恢复监控'
-          : '变量变化会自动记录';
+        : '变量变化会自动记录';
       return;
     }
 
@@ -3784,18 +3742,6 @@ export class VariablePanel {
         }
         return;
       }
-      case 'monitor-toggle':
-        this.monitor.togglePause();
-        this.renderMonitor();
-        this.renderFooter();
-        return;
-      case 'monitor-clear':
-        this.monitor.clear();
-        this.monitorUnseen = 0;
-        this.renderMonitor();
-        this.renderFooter();
-        this.toast('监控记录已清空', { type: 'info' });
-        return;
       case 'monitor-clear-filter':
         this.monitorQuery = '';
         this.monitorShowTechnical = false;

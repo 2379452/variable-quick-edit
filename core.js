@@ -8,7 +8,7 @@
  */
 
 export const EXT_ID = 'variable-quick-edit';
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 
 const hasWindow = typeof window !== 'undefined';
 
