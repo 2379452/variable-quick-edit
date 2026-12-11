@@ -39,7 +39,6 @@ import {
   storageGet,
   storageSet,
   tavernEventTypes,
-  typeGlyph,
   typeLabel,
   typeOf,
   validatePathMove,
@@ -1453,12 +1452,6 @@ export class VariablePanel {
     });
     caret.append(iconNode('chevron', 13));
 
-    const badge = el('span', {
-      className: `vqe-type vqe-type-${type}`,
-      text: typeGlyph(type),
-      title: typeLabel(type),
-    });
-
     const keyEl = el('span', {
       className: 'vqe-key',
       text: isArrayParent ? `[${key}]` : String(key),
@@ -1478,7 +1471,7 @@ export class VariablePanel {
     });
     more.append(iconNode('more', 17));
 
-    row.append(caret, badge, keyEl, valueEl, more);
+    row.append(caret, keyEl, valueEl, more);
     return row;
   }
 
@@ -1503,7 +1496,6 @@ export class VariablePanel {
     }
 
     for (const item of items) {
-      const type = typeOf(item.value);
       const result = el('div', {
         className: `vqe-result${item.exact ? ' is-exact' : ''}`,
         role: 'button',
@@ -1518,7 +1510,6 @@ export class VariablePanel {
           el('span', { text: compactPath(item.path) }),
         ]),
         el('div', { className: 'vqe-result-value' }, [
-          el('span', { className: `vqe-type vqe-type-${type}`, text: typeGlyph(type) }),
           el('span', { text: previewOf(item.value) }),
         ]),
       ]);
@@ -2247,7 +2238,6 @@ export class VariablePanel {
     const severity = issue.severity || 'warning';
     const card = el('div', { className: `vqe-repair-card is-${severity}` });
     const head = el('div', { className: 'vqe-repair-card-head' }, [
-      el('span', { className: `vqe-type vqe-type-${issue.type || 'null'}`, text: typeGlyph(issue.type || 'null') }),
       el('span', {
         className: 'vqe-repair-path',
         title: pathToText(issue.path),
@@ -2332,13 +2322,11 @@ export class VariablePanel {
   }
 
   makeMonitorEntry(entry) {
-    const type = entry.kind === 'removed' ? 'null' : typeOf(entry.newValue);
     const row = el('div', { className: 'vqe-monitor-entry' });
     row.dataset.id = String(entry.id);
 
     const main = el('div', { className: 'vqe-monitor-main' });
     const pathLine = el('div', { className: 'vqe-monitor-path' }, [
-      el('span', { className: `vqe-type vqe-type-${type}`, text: typeGlyph(type) }),
       el('span', {
         className: 'vqe-monitor-path-text',
         title: pathToText(entry.path) || '根变量',
@@ -2505,12 +2493,6 @@ export class VariablePanel {
     if (valueEl) {
       valueEl.textContent = previewOf(value);
       valueEl.className = `vqe-value vqe-value-${type}`;
-    }
-    const badge = row.querySelector('.vqe-type');
-    if (badge) {
-      badge.className = `vqe-type vqe-type-${type}`;
-      badge.textContent = typeGlyph(type);
-      badge.title = typeLabel(type);
     }
   }
 
@@ -2931,7 +2913,6 @@ export class VariablePanel {
     body.append(crumb);
 
     const typeRow = el('div', { className: 'vqe-type-row' }, [
-      el('span', { className: `vqe-type vqe-type-${type}`, text: typeGlyph(type) }),
       el('span', { className: 'vqe-type-name', text: typeLabel(type) }),
       container
         ? el('span', { className: 'vqe-type-note', text: `${getRootCount(value)} 项` })

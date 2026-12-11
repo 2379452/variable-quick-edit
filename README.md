@@ -47,7 +47,7 @@ G:\txt\TauriTavern\data\default-user\extensions\variable-quick-edit
 
 ### 情况 B：安卓手机本地酒馆（Termux / 手机酒馆 App）
 
-1. 把 `变量速改-v0.6.1.zip` 传到手机并解压。
+1. 把 `变量速改-v0.6.2.zip` 传到手机并解压。
 2. 找到手机酒馆的数据目录，例如：
    - Termux：`~/SillyTavern/data/default-user/extensions/`
    - 手机 App：它的 `data/default-user/extensions/`（用 App 自带的文件管理）
@@ -62,7 +62,7 @@ Termux 示例：
 
 ```bash
 pkg install unzip
-unzip 变量速改-v0.6.1.zip -d ~/SillyTavern/data/default-user/extensions/
+unzip 变量速改-v0.6.2.zip -d ~/SillyTavern/data/default-user/extensions/
 ```
 
 如果手机酒馆 App 有「从 zip 安装扩展」，也可以直接选 zip；没有的话就按上面的文件夹方式放。
@@ -243,6 +243,7 @@ variable-quick-edit/
 
 ## 版本
 
+- 0.6.2：移除变量行、搜索结果、监控条目和修复卡片前的 `{}` / `[]` / `S` / `#` 等类型符号，只保留键名和值的颜色/层级提示。
 - 0.6.1：变量监控页移除「监控中」状态行和「暂停 / 清空」按钮，打开聊天后默认持续监控；底部只显示记录条数。
 - 0.6.0：待修复新增 JSON 字符串、容器变标量、布尔/数字字符串保护、空白/不可见字符、归一化重名；修复路径支持带点键和数组下标；修复前校验聊天/角色身份与目标中间层；撤销改为逆操作；命定之诗高置信路径规则；待修复同时扫描选中的历史楼层；去掉监控里的重复克隆。
 - 0.5.0：变量监控只显示当前楼层、去掉时间戳；修改结果最多展示 3 行。
