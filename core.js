@@ -8,7 +8,7 @@
  */
 
 export const EXT_ID = 'variable-quick-edit';
-export const VERSION = '0.1.0';
+export const VERSION = '0.6.0';
 
 const hasWindow = typeof window !== 'undefined';
 
@@ -103,6 +103,162 @@ export function parsePathText(input) {
     else parts.push(Number(match[2]));
   }
   return parts.filter(part => part !== '');
+}
+
+/**
+ * 修复抽屉专用的可编辑路径格式。
+ *
+ * 与 pathToText 的区别：
+ * - 数组下标写成 [0]，不会退化成字符串 "0"；
+ * - 键里带点、引号、括号时写成 ["a.b"]，避免按点硬拆；
+ * - 空路径返回空字符串。
+ */
+export function pathToEditableText(path) {
+  let text = '';
+  for (const segment of path || []) {
+    if (typeof segment === 'number') {
+      text += `[${segment}]`;
+      continue;
+    }
+    const value = String(segment);
+    if (/^[^.[\]"']+$/.test(value)) {
+      text += text ? `.${value}` : value;
+    } else {
+      text += `[${JSON.stringify(value)}]`;
+    }
+  }
+  return text;
+}
+
+/**
+ * 解析可编辑路径：a.b、a[0]、a["带.点的键"]、/a/b（JSON Pointer）。
+ * 解析失败会抛错，避免把带点的键悄悄拆错。
+ */
+export function parseEditablePath(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return [];
+
+  if (text.startsWith('/')) {
+    return text
+      .split('/')
+      .slice(1)
+      .filter(segment => segment !== '')
+      .map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+  }
+
+  const parts = [];
+  let buffer = '';
+  let index = 0;
+  const flush = () => {
+    if (buffer !== '') {
+      parts.push(buffer);
+      buffer = '';
+    }
+  };
+
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '.') {
+      flush();
+      index += 1;
+      continue;
+    }
+    if (char === '[') {
+      flush();
+      let end = index + 1;
+      let quote = null;
+      let escaped = false;
+      for (; end < text.length; end += 1) {
+        const current = text[end];
+        if (quote) {
+          if (escaped) escaped = false;
+          else if (current === '\\') escaped = true;
+          else if (current === quote) quote = null;
+          continue;
+        }
+        if (current === '"' || current === "'") {
+          quote = current;
+          continue;
+        }
+        if (current === ']') break;
+      }
+      if (end >= text.length) throw new Error('路径里的 [ 没有闭合');
+      const inner = text.slice(index + 1, end).trim();
+      if (/^\d+$/.test(inner)) {
+        parts.push(Number(inner));
+      } else if (inner.startsWith('"') || inner.startsWith("'")) {
+        const activeQuote = inner[0];
+        if (inner[inner.length - 1] !== activeQuote) throw new Error('路径里的引号没有闭合');
+        if (activeQuote === '"') {
+          try {
+            parts.push(JSON.parse(inner));
+          } catch {
+            throw new Error('路径里的引号没有闭合');
+          }
+        } else {
+          parts.push(inner.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
+        }
+      } else if (inner !== '') {
+        parts.push(inner);
+      } else {
+        throw new Error('路径里的 [] 不能为空');
+      }
+      index = end + 1;
+      continue;
+    }
+    buffer += char;
+    index += 1;
+  }
+  flush();
+  return parts;
+}
+
+export function isPathPrefix(prefix, path) {
+  if (!Array.isArray(prefix) || !Array.isArray(path) || prefix.length > path.length) {
+    return false;
+  }
+  return prefix.every((segment, index) => String(segment) === String(path[index]));
+}
+
+/**
+ * 移动前检查：目标中间层必须是容器、目标不能已存在、不能移进自己内部。
+ * 返回 null 表示可以移动，否则返回给用户看的原因。
+ */
+export function validatePathMove(root, from, to) {
+  if (!Array.isArray(from) || !Array.isArray(to) || from.length === 0 || to.length === 0) {
+    return '路径不能为空';
+  }
+  if (isPathPrefix(from, to) && isPathPrefix(to, from)) return '目标路径和当前路径相同';
+  if (getAtPath(root, from) === undefined) return '源变量已经不存在了';
+  if (isPathPrefix(from, to)) return '不能把变量移动到它自己内部';
+
+  for (let index = 1; index < to.length; index += 1) {
+    const prefix = to.slice(0, index);
+    const existing = getAtPath(root, prefix);
+    if (existing !== undefined && !isContainer(existing)) {
+      return `目标路径的「${prefix.map(String).join(' › ')}」不是对象/数组，继续会覆盖它`;
+    }
+  }
+  if (getAtPath(root, to) !== undefined) return '目标路径已经存在';
+  return null;
+}
+
+export function safeNumberFromString(text) {
+  const value = String(text ?? '').trim();
+  if (!/^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)) {
+    return { ok: false, reason: '不是纯数字' };
+  }
+  if (/^-?0\d/.test(value)) {
+    return { ok: false, reason: '前导零可能是有意义的编号' };
+  }
+  if (value.replace(/[-.]/g, '').length > 15) {
+    return { ok: false, reason: '超过安全精度范围' };
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return { ok: false, reason: '不是有限数字' };
+  }
+  return { ok: true, value: number };
 }
 
 function hasOwn(object, key) {
@@ -381,7 +537,7 @@ export function readCharacterVariables() {
   if (helper && typeof helper.getVariables === 'function') {
     try {
       const value = helper.getVariables({ type: 'character' });
-      return isContainer(value) ? value : {};
+      return isContainer(value) ? clone(value) : {};
     } catch (error) {
       console.warn('[变量速改] 酒馆助手读取角色变量失败，改用角色卡数据', error);
     }
@@ -393,7 +549,7 @@ export function readCharacterVariables() {
   const list = context.characters || (hasWindow ? window.characters : undefined);
   const character = Array.isArray(list) ? list[Number(info.id)] : undefined;
   const value = character?.data?.extensions?.tavern_helper?.variables;
-  return isContainer(value) ? value : {};
+  return isContainer(value) ? clone(value) : {};
 }
 
 export function writeCharacterVariables(data) {
