@@ -2056,7 +2056,7 @@ export class VariablePanel {
       'aria-label': '筛选变量变化',
     });
     filter.value = this.monitorQuery;
-    filter.addEventListener('input', () => {
+    const applyFilter = () => {
       const value = filter.value;
       const position = filter.selectionStart;
       if (this.monitorQueryTimer) clearTimeout(this.monitorQueryTimer);
@@ -2070,7 +2070,13 @@ export class VariablePanel {
           next.setSelectionRange(position, position);
         }
       }, 220);
+    };
+    // 输入法组合期间不重绘，避免打断中文输入；组合结束后再筛选。
+    filter.addEventListener('input', event => {
+      if (event.isComposing) return;
+      applyFilter();
     });
+    filter.addEventListener('compositionend', applyFilter);
 
     const technicalLabel = el('label', { className: 'vqe-check' });
     const technicalInput = el('input', { type: 'checkbox' });

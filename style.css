@@ -2874,3 +2874,231 @@ html.vqe-lock body {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ==========================================================================
+   变量速改 · UI 优化覆盖层（追加至 style.css 末尾生效）
+   ========================================================================== */
+
+/* 1. 设计 Token 与三层表面（兼容自定义 --vqe-accent/--vqe-text/--vqe-bg 与亮暗主题） */
+.vqe-overlay {
+  --vqe-radius-sm: 8px;
+  --vqe-radius-md: 12px;
+  --vqe-radius-lg: 18px;
+  --vqe-space-1: 4px;
+  --vqe-space-2: 8px;
+  --vqe-space-3: 12px;
+  --vqe-space-4: 16px;
+  --vqe-surface-0: var(--vqe-bg);
+  --vqe-surface-1: var(--vqe-soft);
+  --vqe-surface-2: var(--vqe-soft-2);
+  --vqe-shadow-1: 0 2px 10px rgba(0, 0, 0, 0.14);
+  --vqe-shadow-2: 0 14px 38px rgba(0, 0, 0, 0.3);
+  --vqe-on-accent: var(--vqe-bg);
+  --vqe-guide: var(--vqe-border);
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .vqe-overlay {
+    --vqe-surface-0: color-mix(in srgb, var(--vqe-bg) 96%, var(--vqe-text) 4%);
+    --vqe-surface-1: color-mix(in srgb, var(--vqe-text) 6%, var(--vqe-bg));
+    --vqe-surface-2: color-mix(in srgb, var(--vqe-text) 11%, var(--vqe-bg));
+    --vqe-on-accent: color-mix(in srgb, var(--vqe-bg) 92%, var(--vqe-text) 8%);
+    --vqe-guide: color-mix(in srgb, var(--vqe-text) 13%, transparent);
+  }
+}
+
+/* 2. 亮/暗主题对比度：类型徽章、值色、角标、复选框与吐司 */
+.vqe-type-string { color: var(--vqe-ok); background: var(--vqe-surface-1); }
+.vqe-type-number { color: var(--vqe-accent); background: var(--vqe-surface-1); }
+.vqe-type-boolean { color: var(--vqe-warn); background: var(--vqe-surface-1); }
+.vqe-type-object { color: var(--vqe-danger); background: var(--vqe-surface-1); }
+.vqe-type-array { color: var(--vqe-ok); background: var(--vqe-surface-1); }
+.vqe-value-number { color: var(--vqe-accent); }
+.vqe-value-boolean { color: var(--vqe-warn); }
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .vqe-type-string {
+    color: color-mix(in srgb, var(--vqe-ok) 72%, var(--vqe-text));
+    background: color-mix(in srgb, var(--vqe-ok) 15%, transparent);
+  }
+  .vqe-type-number {
+    color: color-mix(in srgb, var(--vqe-accent) 76%, var(--vqe-text));
+    background: color-mix(in srgb, var(--vqe-accent) 16%, transparent);
+  }
+  .vqe-type-boolean {
+    color: color-mix(in srgb, var(--vqe-warn) 74%, var(--vqe-text));
+    background: color-mix(in srgb, var(--vqe-warn) 16%, transparent);
+  }
+  .vqe-type-object {
+    color: color-mix(in srgb, var(--vqe-danger) 46%, var(--vqe-text));
+    background: color-mix(in srgb, var(--vqe-danger) 13%, transparent);
+  }
+  .vqe-type-array {
+    color: color-mix(in srgb, var(--vqe-ok) 52%, var(--vqe-text));
+    background: color-mix(in srgb, var(--vqe-accent) 12%, transparent);
+  }
+  .vqe-value-number { color: color-mix(in srgb, var(--vqe-accent) 78%, var(--vqe-text)); }
+  .vqe-value-boolean { color: color-mix(in srgb, var(--vqe-warn) 76%, var(--vqe-text)); }
+}
+
+.vqe-filter-badge, .vqe-tab-badge { color: var(--vqe-on-accent); }
+.vqe-check input:checked::after { border-color: var(--vqe-on-accent); }
+
+.vqe-toast {
+  color: var(--vqe-text);
+  background: var(--vqe-surface-0);
+  border-color: var(--vqe-border);
+  border-left-color: var(--vqe-accent);
+  border-radius: var(--vqe-radius-md);
+  box-shadow: var(--vqe-shadow-2);
+}
+.vqe-toast.is-success { border-left-color: var(--vqe-ok); }
+.vqe-toast.is-error { border-left-color: var(--vqe-danger); }
+.vqe-toast.is-warning, .vqe-toast.is-warn { border-left-color: var(--vqe-warn); }
+.vqe-toast-action { color: var(--vqe-accent); border-radius: var(--vqe-radius-sm); padding: 2px 6px; }
+
+/* 3. 视觉层次：面板头部、标签页、工具栏、卡片与统一按钮反馈 */
+.vqe-panel { border-radius: var(--vqe-radius-lg); box-shadow: var(--vqe-shadow-2); }
+.vqe-head, .vqe-foot { background: var(--vqe-surface-0); }
+.vqe-tabs {
+  background: var(--vqe-surface-1);
+  border: 1px solid var(--vqe-border);
+  border-radius: var(--vqe-radius-md);
+}
+.vqe-tab.is-active {
+  color: var(--vqe-text);
+  background: var(--vqe-surface-2);
+  box-shadow: var(--vqe-shadow-1), inset 0 0 0 1px var(--vqe-border);
+}
+.vqe-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 3px;
+  height: 2px;
+  background: var(--vqe-accent);
+  border-radius: 99px;
+}
+
+.vqe-search, .vqe-floor-select, .vqe-floor-nav, .vqe-chip-btn, .vqe-swipe,
+.vqe-monitor-section, .vqe-monitor-entry, .vqe-repair-info, .vqe-filter-row {
+  background: var(--vqe-surface-1);
+}
+.vqe-monitor-section, .vqe-monitor-entry, .vqe-repair-card {
+  border-radius: var(--vqe-radius-md);
+  box-shadow: var(--vqe-shadow-1);
+}
+.vqe-monitor-section.is-open, .vqe-monitor-entry:hover { background: var(--vqe-surface-2); }
+
+.vqe-btn, .vqe-icon-btn, .vqe-chip-btn, .vqe-floor-nav, .vqe-swipe,
+.vqe-repair-btn, .vqe-monitor-btn, .vqe-step-btn, .vqe-step-chip,
+.vqe-type-chip, .vqe-crumb-copy, .vqe-result-locate, .vqe-toast-action {
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease,
+    box-shadow 0.15s ease, transform 0.1s ease;
+}
+.vqe-btn:not(.is-primary):not(.is-danger):hover,
+.vqe-floor-nav:hover, .vqe-swipe:not(.is-active):hover,
+.vqe-repair-btn:not(.is-primary):hover, .vqe-monitor-btn:hover,
+.vqe-step-btn:hover, .vqe-step-chip:hover, .vqe-type-chip:not(.is-active):hover {
+  background: var(--vqe-surface-2);
+  border-color: var(--vqe-border);
+}
+.vqe-chip-btn:active, .vqe-floor-nav:active, .vqe-swipe:active, .vqe-repair-btn:active,
+.vqe-monitor-btn:active, .vqe-type-chip:active, .vqe-crumb-copy:active,
+.vqe-result-locate:active { transform: scale(0.96); }
+
+.vqe-floor-nav:focus-visible, .vqe-swipe:focus-visible, .vqe-repair-btn:focus-visible,
+.vqe-monitor-btn:focus-visible, .vqe-step-btn:focus-visible, .vqe-step-chip:focus-visible,
+.vqe-type-chip:focus-visible, .vqe-crumb-copy:focus-visible, .vqe-result-locate:focus-visible,
+.vqe-toast-action:focus-visible, .vqe-monitor-section-head:focus-visible,
+.vqe-action:focus-visible { outline: 2px solid var(--vqe-accent); outline-offset: 2px; }
+
+/* 4. 变量树：缩进参考竖线与行状态反馈 */
+.vqe-row { position: relative; border-radius: var(--vqe-radius-sm); }
+.vqe-row::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 6px;
+  width: calc(min(var(--vqe-depth, 0), 12) * 15px);
+  pointer-events: none;
+  background-image: repeating-linear-gradient(to right, transparent 0 14px, var(--vqe-guide) 14px 15px);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vqe-row:hover { background-color: var(--vqe-surface-2); border-color: var(--vqe-border); }
+}
+.vqe-row:focus-visible { background-color: var(--vqe-surface-2); border-color: var(--vqe-accent); }
+.vqe-row.is-flash { box-shadow: inset 3px 0 0 var(--vqe-accent); }
+
+/* 5. 滚动条、选中文本、占位符与空状态 */
+.vqe-body, .vqe-sheet-body { scrollbar-width: thin; scrollbar-color: var(--vqe-border) transparent; }
+.vqe-body::-webkit-scrollbar, .vqe-sheet-body::-webkit-scrollbar { width: 6px; height: 6px; }
+.vqe-body::-webkit-scrollbar-thumb, .vqe-sheet-body::-webkit-scrollbar-thumb {
+  background: var(--vqe-border);
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background-clip: padding-box;
+}
+.vqe-body::-webkit-scrollbar-thumb:hover,
+.vqe-sheet-body::-webkit-scrollbar-thumb:hover { background: var(--vqe-muted); }
+
+.vqe-overlay ::selection { color: var(--vqe-text); background: rgba(138, 164, 255, 0.28); }
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .vqe-overlay ::selection { background: color-mix(in srgb, var(--vqe-accent) 30%, transparent); }
+}
+.vqe-search::placeholder, .vqe-input::placeholder,
+.vqe-json-input::placeholder { color: var(--vqe-muted); opacity: 0.78; }
+
+.vqe-empty, .vqe-monitor-empty {
+  justify-content: center;
+  gap: var(--vqe-space-2);
+  padding: 40px var(--vqe-space-4);
+}
+.vqe-empty h3, .vqe-monitor-empty strong { letter-spacing: 0.01em; text-wrap: balance; }
+.vqe-empty p, .vqe-monitor-empty span { text-wrap: pretty; }
+
+/* 6. 手机端：触控热区 >= 44px、缩进上限、极小字号提升与精简模糊 */
+@media (max-width: 640px) {
+  .vqe-panel { border-radius: 0; box-shadow: none; }
+  .vqe-panel, .vqe-sheet, .vqe-toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+  .vqe-row { padding-left: calc(4px + min(var(--vqe-depth, 0), 6) * 10px); }
+  .vqe-row::before {
+    left: 4px;
+    width: calc(min(var(--vqe-depth, 0), 6) * 10px);
+    background-image: repeating-linear-gradient(to right, transparent 0 9px, var(--vqe-guide) 9px 10px);
+  }
+
+  .vqe-caret, .vqe-more, .vqe-result-locate,
+  .vqe-repair-btn, .vqe-crumb-copy { position: relative; }
+  .vqe-caret::after, .vqe-crumb-copy::after { content: ''; position: absolute; inset: -10px; }
+  .vqe-more::after { content: ''; position: absolute; inset: -5px; }
+  .vqe-result-locate::after { content: ''; position: absolute; inset: -3px; }
+  .vqe-repair-btn { min-height: 36px; padding: 0 var(--vqe-space-3); font-size: 12px; }
+  .vqe-repair-btn::after { content: ''; position: absolute; inset: -4px -2px; }
+
+  .vqe-repair-card-head { flex-wrap: wrap; row-gap: var(--vqe-space-1); }
+  .vqe-repair-path { flex: 1 1 160px; }
+
+  .vqe-source { font-size: 11px; padding: 2px 6px; }
+  .vqe-repair-severity, .vqe-repair-confidence, .vqe-repair-label { font-size: 11px; }
+}
+
+/* 7. 桌面端抽屉淡入过渡与减少动态效果 */
+@media (min-width: 641px) {
+  .vqe-sheet {
+    transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0.24s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vqe-sheet, .vqe-row, .vqe-tab, .vqe-tab::after, .vqe-btn, .vqe-icon-btn,
+  .vqe-chip-btn, .vqe-floor-nav, .vqe-swipe, .vqe-repair-btn, .vqe-monitor-btn,
+  .vqe-step-btn, .vqe-step-chip, .vqe-type-chip, .vqe-crumb-copy,
+  .vqe-result-locate, .vqe-toast, .vqe-toast-action {
+    animation: none !important;
+    transition: none !important;
+  }
+}
