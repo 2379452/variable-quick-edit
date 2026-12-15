@@ -3102,3 +3102,859 @@ html.vqe-lock body {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Variant 3 · Swiss Compact 高效行内速改
+   高密度瑞士网格 + Linear 风格指令栏 + 行内快速增减/开关
+   ========================================================================== */
+
+.vqe-overlay {
+  --vqe-text: var(--SmartThemeBodyColor, #edf1f7);
+  --vqe-bg: var(--SmartThemeBlurTintColor, rgba(19, 22, 28, 0.985));
+  --vqe-border: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.11));
+  --vqe-accent: var(--SmartThemeQuoteColor, #60a5fa);
+  --vqe-danger: #ef4444;
+  --vqe-warn: #f59e0b;
+  --vqe-ok: #22c55e;
+  --vqe-radius-sm: 4px;
+  --vqe-radius-md: 6px;
+  --vqe-radius-lg: 10px;
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .vqe-overlay {
+    --vqe-muted: color-mix(in srgb, var(--vqe-text) 60%, transparent);
+    --vqe-soft: color-mix(in srgb, var(--vqe-text) 5%, transparent);
+    --vqe-soft-2: color-mix(in srgb, var(--vqe-text) 10%, transparent);
+    --vqe-border: color-mix(in srgb, var(--SmartThemeBorderColor, var(--vqe-text)) 14%, transparent);
+    --vqe-surface-0: var(--vqe-bg);
+    --vqe-surface-1: color-mix(in srgb, var(--vqe-text) 4.5%, var(--vqe-bg));
+    --vqe-surface-2: color-mix(in srgb, var(--vqe-text) 9%, var(--vqe-bg));
+    --vqe-guide: color-mix(in srgb, var(--vqe-text) 12%, transparent);
+    --vqe-shadow-1: 0 1px 4px rgba(0, 0, 0, 0.18);
+    --vqe-shadow-2: 0 22px 60px rgba(0, 0, 0, 0.52);
+  }
+}
+
+.vqe-panel {
+  width: min(940px, calc(100vw - 32px));
+  height: min(86vh, 860px);
+  max-height: calc(100dvh - 32px);
+  background-image: none;
+  border-radius: var(--vqe-radius-lg);
+  box-shadow: var(--vqe-shadow-2), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+}
+
+/* --------------------------------------------------------------------------
+   1. 紧凑一体化顶栏（品牌 + 分段标签 + 操作按钮）
+   -------------------------------------------------------------------------- */
+
+.vqe-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--vqe-surface-0);
+  border-bottom: 1px solid var(--vqe-border);
+}
+
+.vqe-brand {
+  gap: 8px;
+}
+
+.vqe-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+}
+
+.vqe-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.vqe-brand-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vqe-subtitle {
+  margin: 0;
+  padding: 1px 5px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--vqe-accent);
+  background: color-mix(in srgb, var(--vqe-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vqe-accent) 26%, transparent);
+  border-radius: 3px;
+}
+
+.vqe-tabs {
+  justify-self: center;
+  display: flex;
+  width: fit-content;
+  min-width: 256px;
+  max-width: 360px;
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  background: var(--vqe-surface-1);
+  border: 1px solid var(--vqe-border);
+  border-radius: var(--vqe-radius-md);
+}
+
+.vqe-tab {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.vqe-tab.is-active {
+  background: var(--vqe-surface-2);
+  box-shadow: inset 0 0 0 1px var(--vqe-border);
+}
+
+.vqe-tab.is-active::after {
+  left: 18%;
+  right: 18%;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.vqe-tab-badge {
+  top: 2px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  font-size: 8.5px;
+}
+
+.vqe-head-actions {
+  gap: 2px;
+}
+
+.vqe-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--vqe-radius-sm);
+}
+
+/* --------------------------------------------------------------------------
+   2. 搜索栏 + 快速工具条 + 楼层/Swipe 网格带
+   -------------------------------------------------------------------------- */
+
+.vqe-search-row {
+  margin: 0;
+  padding: 6px 12px;
+  background: var(--vqe-surface-0);
+  border-bottom: 1px solid var(--vqe-border);
+}
+
+.vqe-search-icon {
+  left: 22px;
+}
+
+.vqe-search {
+  height: 32px;
+  padding: 0 36px 0 32px;
+  font-size: 13px;
+  background: var(--vqe-surface-1);
+  border: 1px solid var(--vqe-border);
+  border-radius: var(--vqe-radius-sm);
+}
+
+.vqe-search:focus {
+  background: var(--vqe-surface-2);
+  border-color: var(--vqe-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vqe-accent) 16%, transparent);
+}
+
+.vqe-search-kbd {
+  position: absolute;
+  right: 20px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  color: var(--vqe-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--vqe-surface-0);
+  border: 1px solid var(--vqe-border);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.vqe-search-clear {
+  right: 17px;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+
+/* 快速工具条 */
+
+.vqe-quickbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--vqe-surface-1);
+  border-bottom: 1px solid var(--vqe-border);
+  min-height: 32px;
+}
+
+.vqe-quickbar-stats {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vqe-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vqe-quickbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.vqe-qbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  color: var(--vqe-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--vqe-surface-0);
+  border: 1px solid var(--vqe-border);
+  border-radius: var(--vqe-radius-sm);
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.vqe-qbtn:hover:not(:disabled) {
+  color: var(--vqe-text);
+  background: var(--vqe-surface-2);
+  border-color: color-mix(in srgb, var(--vqe-text) 24%, transparent);
+}
+
+.vqe-qbtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.vqe-qbtn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.vqe-qbtn.is-active {
+  color: var(--vqe-accent);
+  background: color-mix(in srgb, var(--vqe-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--vqe-accent) 42%, transparent);
+}
+
+.vqe-qbtn:focus-visible {
+  outline: 2px solid var(--vqe-accent);
+  outline-offset: 1px;
+}
+
+/* 楼层条与 Swipe */
+
+.vqe-floor {
+  padding: 5px 12px;
+  gap: 6px;
+  background: var(--vqe-surface-0);
+  border-bottom: 1px solid var(--vqe-border);
+}
+
+.vqe-floor-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vqe-floor-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: 12px;
+  border-radius: var(--vqe-radius-sm);
+}
+
+.vqe-floor-meta {
+  flex: none;
+  margin-top: 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vqe-floor-nav {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--vqe-radius-sm);
+  border-color: var(--vqe-border);
+}
+
+.vqe-chip-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+  border-radius: var(--vqe-radius-sm);
+  border-color: var(--vqe-border);
+}
+
+.vqe-swipes {
+  padding: 4px 12px;
+  background: var(--vqe-surface-0);
+  border-bottom: 1px solid var(--vqe-border);
+}
+
+.vqe-swipe {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  border-radius: var(--vqe-radius-sm);
+  border-color: var(--vqe-border);
+}
+
+.vqe-notice {
+  margin: 6px 12px 2px;
+  padding: 7px 10px;
+  border-radius: var(--vqe-radius-md);
+}
+
+/* --------------------------------------------------------------------------
+   3. 瑞士网格高密度变量树 + 行内速改控件
+   -------------------------------------------------------------------------- */
+
+.vqe-body {
+  padding: 0;
+}
+
+.vqe-tree {
+  padding: 0 0 8px;
+}
+
+.vqe-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 10px 2px calc(10px + min(var(--vqe-depth, 0), 12) * 14px);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--vqe-border) 58%, transparent);
+  border-radius: 0;
+}
+
+.vqe-row::before {
+  top: 0;
+  bottom: 0;
+  left: 10px;
+  width: calc(min(var(--vqe-depth, 0), 12) * 14px);
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 13px,
+    var(--vqe-guide) 13px 14px
+  );
+}
+
+.vqe-row.is-container {
+  background: color-mix(in srgb, var(--vqe-text) 3.2%, transparent);
+}
+
+.vqe-row.is-container .vqe-key {
+  font-weight: 660;
+  color: var(--vqe-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vqe-row:hover {
+    background-color: var(--vqe-surface-2);
+    border-color: color-mix(in srgb, var(--vqe-border) 85%, transparent);
+  }
+}
+
+.vqe-row.is-inline-flash {
+  animation: vqe-inline-flash 0.45s ease;
+}
+
+@keyframes vqe-inline-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--vqe-ok) 22%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.vqe-caret {
+  width: 16px;
+  height: 22px;
+  border-radius: 3px;
+}
+
+.vqe-key {
+  flex: 1 1 auto;
+  min-width: 44px;
+  max-width: none;
+  font-size: calc(var(--vqe-font-size, 15px) * 0.86);
+  font-weight: 520;
+  line-height: 1.25;
+}
+
+.vqe-value {
+  flex: 0 1 auto;
+  max-width: 44%;
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: calc(var(--vqe-font-size, 15px) * 0.8);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.vqe-value-string {
+  color: color-mix(in srgb, var(--vqe-ok) 62%, var(--vqe-text));
+}
+
+.vqe-value-object,
+.vqe-value-array {
+  color: var(--vqe-muted);
+  opacity: 0.85;
+}
+
+/* 行内布尔开关 */
+
+.vqe-inline-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.vqe-inline-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.vqe-inline-toggle-track {
+  position: relative;
+  display: block;
+  width: 32px;
+  height: 18px;
+  background: var(--vqe-surface-2);
+  border: 1px solid var(--vqe-border);
+  border-radius: 99px;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.vqe-inline-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--vqe-muted);
+  border-radius: 50%;
+  transition:
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 0.15s ease;
+}
+
+.vqe-inline-toggle.is-on .vqe-inline-toggle-track {
+  background: #10b981;
+  border-color: color-mix(in srgb, #10b981 85%, var(--vqe-text));
+}
+
+.vqe-inline-toggle.is-on .vqe-inline-toggle-thumb {
+  background: #ffffff;
+  transform: translateX(14px);
+}
+
+.vqe-inline-toggle:focus-visible .vqe-inline-toggle-track {
+  outline: 2px solid var(--vqe-accent);
+  outline-offset: 2px;
+}
+
+/* 行内数值步进器 -/+ */
+
+.vqe-inline-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  background: var(--vqe-surface-1);
+  border: 1px solid var(--vqe-border);
+  border-radius: var(--vqe-radius-sm);
+  overflow: hidden;
+}
+
+.vqe-inline-step {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--vqe-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.vqe-inline-step + .vqe-inline-step {
+  border-left: 1px solid var(--vqe-border);
+}
+
+.vqe-inline-step:hover:not(:disabled) {
+  color: var(--vqe-text);
+  background: var(--vqe-surface-2);
+}
+
+.vqe-inline-step:active:not(:disabled) {
+  color: var(--vqe-accent);
+  background: color-mix(in srgb, var(--vqe-accent) 16%, transparent);
+  transform: scale(0.92);
+}
+
+.vqe-inline-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.vqe-inline-step:focus-visible {
+  outline: 2px solid var(--vqe-accent);
+  outline-offset: -2px;
+}
+
+.vqe-more {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--vqe-radius-sm);
+  opacity: 0.45;
+}
+
+/* 搜索结果紧凑化 */
+
+.vqe-result {
+  margin: 0;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--vqe-border) 58%, transparent);
+  border-radius: 0;
+}
+
+/* 底部栏 */
+
+.vqe-foot {
+  padding: 6px 12px;
+  background: var(--vqe-surface-0);
+  border-top: 1px solid var(--vqe-border);
+}
+
+.vqe-btn.small {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: var(--vqe-radius-sm);
+}
+
+.vqe-foot-count {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vqe-sheet {
+  border-radius: var(--vqe-radius-lg);
+}
+
+.vqe-btn,
+.vqe-input,
+.vqe-monitor-section,
+.vqe-monitor-entry,
+.vqe-repair-card {
+  border-radius: var(--vqe-radius-md);
+}
+
+/* --------------------------------------------------------------------------
+   4. 移动端响应式（<= 640px，无水平溢出，触控友好）
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .vqe-panel {
+    width: 100%;
+    height: 100vh;
+    height: var(--vqe-vvh, 100dvh);
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .vqe-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) 10px 7px;
+  }
+
+  .vqe-subtitle {
+    display: none;
+  }
+
+  .vqe-head-actions {
+    margin-left: auto;
+    gap: 2px;
+  }
+
+  .vqe-icon-btn {
+    width: 38px;
+    height: 38px;
+    position: relative;
+  }
+
+  .vqe-icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+  }
+
+  .vqe-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .vqe-tab {
+    height: 36px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+
+  .vqe-search-row {
+    margin: 0;
+    padding: 6px 10px;
+  }
+
+  .vqe-search-icon {
+    left: 20px;
+  }
+
+  .vqe-search {
+    height: 44px;
+    font-size: 16px;
+    padding: 0 38px 0 34px;
+  }
+
+  .vqe-search-kbd {
+    display: none;
+  }
+
+  .vqe-search-clear {
+    right: 14px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .vqe-quickbar {
+    flex-wrap: nowrap;
+    padding: 5px 10px;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .vqe-quickbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .vqe-quickbar-stats {
+    flex: none;
+    font-size: 11px;
+  }
+
+  .vqe-qbtn {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  .vqe-floor {
+    padding: 6px 10px;
+  }
+
+  .vqe-floor-center {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .vqe-floor-select,
+  .vqe-floor-nav,
+  .vqe-chip-btn {
+    height: 40px;
+  }
+
+  .vqe-floor-nav {
+    width: 40px;
+  }
+
+  .vqe-swipes {
+    padding: 6px 10px;
+  }
+
+  .vqe-swipe {
+    min-width: 36px;
+    height: 34px;
+  }
+
+  .vqe-body {
+    padding: 0;
+    overflow-x: hidden;
+  }
+
+  .vqe-row {
+    min-height: 44px;
+    gap: 5px;
+    padding: 3px 6px 3px calc(6px + min(var(--vqe-depth, 0), 6) * 10px);
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .vqe-row::before {
+    left: 6px;
+    width: calc(min(var(--vqe-depth, 0), 6) * 10px);
+    background-image: repeating-linear-gradient(
+      to right,
+      transparent 0 9px,
+      var(--vqe-guide) 9px 10px
+    );
+  }
+
+  .vqe-caret {
+    width: 20px;
+    height: 34px;
+  }
+
+  .vqe-key {
+    min-width: 36px;
+    font-size: 13.5px;
+  }
+
+  .vqe-value {
+    max-width: 32%;
+    font-size: 12px;
+  }
+
+  .vqe-inline-toggle {
+    width: 44px;
+    height: 36px;
+  }
+
+  .vqe-inline-toggle::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  .vqe-inline-toggle-track {
+    width: 38px;
+    height: 22px;
+  }
+
+  .vqe-inline-toggle-thumb {
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .vqe-inline-toggle.is-on .vqe-inline-toggle-thumb {
+    transform: translateX(16px);
+  }
+
+  .vqe-inline-step {
+    width: 34px;
+    height: 34px;
+  }
+
+  .vqe-inline-step::after {
+    content: '';
+    position: absolute;
+    inset: -5px -1px;
+  }
+
+  .vqe-more {
+    width: 34px;
+    height: 34px;
+    opacity: 1;
+  }
+
+  .vqe-foot {
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .vqe-btn.small {
+    height: 38px;
+    padding: 0 9px;
+  }
+
+  .vqe-sheet {
+    border-radius: 14px 14px 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vqe-inline-toggle-track,
+  .vqe-inline-toggle-thumb,
+  .vqe-inline-step,
+  .vqe-qbtn,
+  .vqe-row.is-inline-flash {
+    animation: none !important;
+    transition: none !important;
+  }
+}

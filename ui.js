@@ -215,6 +215,7 @@ export class VariablePanel {
     this.tab = ['message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'message';
     this.search = '';
     this.searchTimer = null;
+    this.quickFilterNumericBool = false;
     this.uiSettings = this.loadUiSettings();
     this.hidden = this.loadHidden();
 
@@ -276,12 +277,21 @@ export class VariablePanel {
       <div class="vqe-panel" role="dialog" aria-modal="true" aria-labelledby="vqe-title" tabindex="-1">
         <header class="vqe-head">
           <div class="vqe-brand">
-            <div class="vqe-logo">${iconHTML('sliders', 20)}</div>
+            <div class="vqe-logo">${iconHTML('sliders', 16)}</div>
             <div class="vqe-brand-text">
               <h2 class="vqe-title" id="vqe-title">变量速改</h2>
-              <p class="vqe-subtitle">酒馆助手 · 楼层 / 角色 / 监控</p>
             </div>
           </div>
+
+          <div class="vqe-tabs" role="tablist" aria-label="变量范围">
+            <button class="vqe-tab is-active" type="button" role="tab" data-tab="message" aria-selected="true">楼层变量</button>
+            <button class="vqe-tab" type="button" role="tab" data-tab="character" aria-selected="false">角色变量</button>
+            <button class="vqe-tab" type="button" role="tab" data-tab="monitor" aria-selected="false">
+              变量监控
+              <span class="vqe-tab-badge" hidden></span>
+            </button>
+          </div>
+
           <div class="vqe-head-actions">
             ${iconButtonHTML('undo', '撤销')}
             ${iconButtonHTML('redo', '重做')}
@@ -290,19 +300,21 @@ export class VariablePanel {
           </div>
         </header>
 
-        <div class="vqe-tabs" role="tablist" aria-label="变量范围">
-          <button class="vqe-tab is-active" type="button" role="tab" data-tab="message" aria-selected="true">楼层变量</button>
-          <button class="vqe-tab" type="button" role="tab" data-tab="character" aria-selected="false">角色变量</button>
-          <button class="vqe-tab" type="button" role="tab" data-tab="monitor" aria-selected="false">
-            变量监控
-            <span class="vqe-tab-badge" hidden></span>
-          </button>
+        <div class="vqe-search-row">
+          <span class="vqe-search-icon">${iconHTML('search', 15)}</span>
+          <input class="vqe-search" type="search" placeholder="搜索变量名或值，例如：生命值" autocomplete="off" spellcheck="false" aria-label="搜索变量">
+          <kbd class="vqe-search-kbd" aria-hidden="true">/</kbd>
+          <button class="vqe-search-clear" type="button" data-act="clear-search" aria-label="清空搜索">${iconHTML('close', 14)}</button>
         </div>
 
-        <div class="vqe-search-row">
-          <span class="vqe-search-icon">${iconHTML('search', 16)}</span>
-          <input class="vqe-search" type="search" placeholder="搜索变量名或值，例如：生命值" autocomplete="off" spellcheck="false" aria-label="搜索变量">
-          <button class="vqe-search-clear" type="button" data-act="clear-search" aria-label="清空搜索">${iconHTML('close', 14)}</button>
+        <div class="vqe-quickbar">
+          <span class="vqe-quickbar-stats">0 项</span>
+          <div class="vqe-quickbar-actions">
+            <button class="vqe-qbtn" type="button" data-act="expand-all" title="展开全部层级">展开全部</button>
+            <button class="vqe-qbtn" type="button" data-act="collapse-all" title="收起全部层级">收起全部</button>
+            <button class="vqe-qbtn" type="button" data-act="toggle-quick-filter" aria-pressed="false" title="仅显示数字和布尔变量">仅数字/布尔</button>
+            <button class="vqe-qbtn" type="button" data-act="refresh-vars" title="重新读取当前变量">${iconHTML('refresh', 12)}<span>刷新</span></button>
+          </div>
         </div>
 
         <div class="vqe-floor" hidden>
@@ -362,7 +374,13 @@ export class VariablePanel {
     this.body = this.overlay.querySelector('.vqe-body');
     this.searchRow = this.overlay.querySelector('.vqe-search-row');
     this.searchInput = this.overlay.querySelector('.vqe-search');
+    this.searchKbd = this.overlay.querySelector('.vqe-search-kbd');
     this.searchClear = this.overlay.querySelector('.vqe-search-clear');
+    this.quickbar = this.overlay.querySelector('.vqe-quickbar');
+    this.quickbarStats = this.overlay.querySelector('.vqe-quickbar-stats');
+    this.quickFilterBtn = this.overlay.querySelector('[data-act="toggle-quick-filter"]');
+    this.expandAllBtn = this.overlay.querySelector('[data-act="expand-all"]');
+    this.collapseAllBtn = this.overlay.querySelector('[data-act="collapse-all"]');
     this.monitorBadge = this.overlay.querySelector('.vqe-tab-badge');
     this.floorBar = this.overlay.querySelector('.vqe-floor');
     this.floorSelect = this.overlay.querySelector('.vqe-floor-select');
@@ -1101,15 +1119,124 @@ export class VariablePanel {
   render() {
     if (!this.mounted) return;
     this.searchRow.hidden = this.tab === 'monitor';
+    if (this.quickbar) this.quickbar.hidden = this.tab === 'monitor';
     this.renderTabs();
     this.renderFloor();
     this.renderNotice();
     if (this.tab === 'monitor') this.renderMonitor();
     else this.renderTree();
+    this.renderQuickbar();
     this.renderFooter();
     this.renderStatus();
     this.renderHistoryButtons();
     this.renderSearchClear();
+  }
+
+  computeQuickStats() {
+    const stats = { leaves: 0, numbers: 0, booleans: 0, containers: 0 };
+    if (!hasOpenChat() || !isContainer(this.store.data)) return stats;
+    if (this.tab === 'character' && (!getCharacterInfo() || !isCharacterWritable())) return stats;
+    if (this.tab === 'message' && (this.messageId < 0 || this.messages.length === 0)) return stats;
+
+    const walk = (node, path) => {
+      for (const [key, value] of entriesOf(node)) {
+        const currentPath = [...path, key];
+        if (this.isPathHidden(currentPath, this.tab)) continue;
+        if (isContainer(value)) {
+          stats.containers += 1;
+          walk(value, currentPath);
+        } else {
+          stats.leaves += 1;
+          const type = typeOf(value);
+          if (type === 'number') stats.numbers += 1;
+          else if (type === 'boolean') stats.booleans += 1;
+        }
+      }
+    };
+    walk(this.store.data, []);
+    return stats;
+  }
+
+  renderQuickbar() {
+    if (!this.quickbar || this.tab === 'monitor') return;
+    const stats = this.computeQuickStats();
+    if (this.quickbarStats) {
+      if (!hasOpenChat() || !isContainer(this.store.data)) {
+        this.quickbarStats.textContent = '等待数据';
+      } else if (this.search) {
+        this.quickbarStats.textContent = `搜索模式 · ${stats.leaves} 项`;
+      } else if (this.quickFilterNumericBool) {
+        this.quickbarStats.textContent = `仅数字/布尔 · ${stats.numbers} 数字 · ${stats.booleans} 布尔`;
+      } else {
+        this.quickbarStats.textContent = `${stats.leaves} 项 · ${stats.numbers} 数字 · ${stats.booleans} 布尔`;
+      }
+    }
+    if (this.quickFilterBtn) {
+      this.quickFilterBtn.classList.toggle('is-active', this.quickFilterNumericBool);
+      this.quickFilterBtn.setAttribute('aria-pressed', String(this.quickFilterNumericBool));
+    }
+    const treeReady = hasOpenChat() && isContainer(this.store.data) && getRootCount(this.store.data) > 0;
+    if (this.expandAllBtn) this.expandAllBtn.disabled = !treeReady;
+    if (this.collapseAllBtn) this.collapseAllBtn.disabled = !treeReady;
+  }
+
+  expandAll() {
+    if (!isContainer(this.store.data)) return;
+    if (this.search) {
+      this.search = '';
+      this.searchInput.value = '';
+      this.renderSearchClear();
+    }
+    const next = new Set([pathKey([])]);
+    const walk = (node, path) => {
+      for (const [key, value] of entriesOf(node)) {
+        const currentPath = [...path, key];
+        if (this.isPathHidden(currentPath, this.tab)) continue;
+        if (isContainer(value)) {
+          next.add(pathKey(currentPath));
+          walk(value, currentPath);
+        }
+      }
+    };
+    walk(this.store.data, []);
+    this.expanded = next;
+    this.renderTree();
+  }
+
+  collapseAll() {
+    if (this.search) {
+      this.search = '';
+      this.searchInput.value = '';
+      this.renderSearchClear();
+    }
+    this.expanded = new Set([pathKey([])]);
+    this.renderTree();
+  }
+
+  toggleQuickFilter() {
+    this.quickFilterNumericBool = !this.quickFilterNumericBool;
+    if (this.quickFilterNumericBool && isContainer(this.store.data)) {
+      const expandMatching = (node, path) => {
+        let matched = false;
+        for (const [key, value] of entriesOf(node)) {
+          const currentPath = [...path, key];
+          if (this.isPathHidden(currentPath, this.tab)) continue;
+          const t = typeOf(value);
+          if (t === 'number' || t === 'boolean') {
+            matched = true;
+          } else if (isContainer(value)) {
+            if (expandMatching(value, currentPath)) {
+              this.expanded.add(pathKey(currentPath));
+              matched = true;
+            }
+          }
+        }
+        return matched;
+      };
+      expandMatching(this.store.data, []);
+    }
+    this.renderTree();
+    this.renderQuickbar();
   }
 
   renderTabs() {
@@ -1388,6 +1515,16 @@ export class VariablePanel {
     let rendered = 0;
     let truncated = false;
 
+    const hasQuickMatch = (value, path) => {
+      if (this.isPathHidden(path, this.tab)) return false;
+      const t = typeOf(value);
+      if (t === 'number' || t === 'boolean') return true;
+      if (isContainer(value)) {
+        return entriesOf(value).some(([k, v]) => hasQuickMatch(v, [...path, k]));
+      }
+      return false;
+    };
+
     const walk = (node, path, depth) => {
       for (const [key, value] of entriesOf(node)) {
         if (rendered >= MAX_ROWS) {
@@ -1396,6 +1533,7 @@ export class VariablePanel {
         }
         const currentPath = [...path, key];
         if (this.isPathHidden(currentPath, this.tab)) continue;
+        if (this.quickFilterNumericBool && !hasQuickMatch(value, currentPath)) continue;
         const container = isContainer(value);
         const expanded = container && this.expanded.has(pathKey(currentPath));
         const row = this.makeRow(key, value, currentPath, depth, Array.isArray(node), expanded);
@@ -1410,15 +1548,25 @@ export class VariablePanel {
     walk(this.store.data, [], 0);
 
     if (rendered === 0 && rootCount > 0) {
-      this.renderEmpty({
-        icon: 'eye-off',
-        title: '变量都被隐藏了',
-        text: '可以在「过滤」里取消隐藏，或点下面的按钮恢复全部。',
-        actions: [
-          { label: '管理过滤', action: 'open-filter' },
-          { label: '全部恢复', action: 'filter-clear' },
-        ],
-      });
+      if (this.quickFilterNumericBool) {
+        this.renderEmpty({
+          icon: 'sliders',
+          title: '没有匹配的数字或布尔变量',
+          text: '当前筛选仅显示数字和布尔类型，切换回全部即可查看其他变量。',
+          actions: [{ label: '显示全部变量', action: 'toggle-quick-filter' }],
+        });
+      } else {
+        this.renderEmpty({
+          icon: 'eye-off',
+          title: '变量都被隐藏了',
+          text: '可以在「过滤」里取消隐藏，或点下面的按钮恢复全部。',
+          actions: [
+            { label: '管理过滤', action: 'open-filter' },
+            { label: '全部恢复', action: 'filter-clear' },
+          ],
+        });
+      }
+      this.renderQuickbar();
       return;
     }
 
@@ -1430,18 +1578,21 @@ export class VariablePanel {
         }),
       );
     }
+    this.renderQuickbar();
     if (this.body) this.body.scrollTop = scrollTop;
   }
 
   makeRow(key, value, path, depth, isArrayParent, expanded) {
     const type = typeOf(value);
     const container = isContainer(value);
+    const canEdit = this.canEditCurrent();
     const row = el('div', {
       className: `vqe-row${container ? ' is-container' : ' is-leaf'}${expanded ? ' is-expanded' : ''}`,
       role: 'treeitem',
       title: pathToText(path),
     });
     row.dataset.path = JSON.stringify(path);
+    row.dataset.type = type;
     row.style.setProperty('--vqe-depth', String(Math.min(depth, 12)));
     if (container) row.setAttribute('aria-expanded', String(Boolean(expanded)));
 
@@ -1450,7 +1601,7 @@ export class VariablePanel {
       'data-act': 'toggle',
       'aria-hidden': 'true',
     });
-    caret.append(iconNode('chevron', 13));
+    caret.append(iconNode('chevron', 12));
 
     const keyEl = el('span', {
       className: 'vqe-key',
@@ -1462,6 +1613,48 @@ export class VariablePanel {
       text: previewOf(value),
     });
 
+    let inlineCtrl = null;
+    if (type === 'boolean') {
+      const toggleBtn = el('button', {
+        type: 'button',
+        className: `vqe-inline-toggle${value ? ' is-on' : ''}`,
+        'data-act': 'inline-toggle',
+        role: 'switch',
+        'aria-checked': String(Boolean(value)),
+        'aria-label': `切换 ${key}`,
+        title: `点击切换为 ${!value}`,
+        disabled: !canEdit,
+      });
+      toggleBtn.append(
+        el('span', { className: 'vqe-inline-toggle-track' }, [
+          el('span', { className: 'vqe-inline-toggle-thumb' }),
+        ]),
+      );
+      inlineCtrl = toggleBtn;
+    } else if (type === 'number') {
+      const stepper = el('div', { className: 'vqe-inline-stepper' });
+      const decBtn = el('button', {
+        type: 'button',
+        className: 'vqe-inline-step',
+        'data-act': 'inline-dec',
+        'aria-label': `${key} 减 1`,
+        title: '-1',
+        disabled: !canEdit,
+      });
+      decBtn.append(iconNode('minus', 12));
+      const incBtn = el('button', {
+        type: 'button',
+        className: 'vqe-inline-step',
+        'data-act': 'inline-inc',
+        'aria-label': `${key} 加 1`,
+        title: '+1',
+        disabled: !canEdit,
+      });
+      incBtn.append(iconNode('plus', 12));
+      stepper.append(decBtn, incBtn);
+      inlineCtrl = stepper;
+    }
+
     const more = el('button', {
       type: 'button',
       className: 'vqe-more',
@@ -1469,9 +1662,11 @@ export class VariablePanel {
       'aria-label': '变量操作',
       title: '变量操作',
     });
-    more.append(iconNode('more', 17));
+    more.append(iconNode('more', 16));
 
-    row.append(caret, keyEl, valueEl, more);
+    row.append(caret, keyEl, valueEl);
+    if (inlineCtrl) row.append(inlineCtrl);
+    row.append(more);
     return row;
   }
 
@@ -2487,7 +2682,11 @@ export class VariablePanel {
 
   renderSearchClear() {
     if (!this.searchClear) return;
-    this.searchClear.hidden = this.tab === 'monitor' || !this.searchInput?.value;
+    const hasQuery = Boolean(this.searchInput?.value);
+    this.searchClear.hidden = this.tab === 'monitor' || !hasQuery;
+    if (this.searchKbd) {
+      this.searchKbd.hidden = this.tab === 'monitor' || hasQuery;
+    }
   }
 
   updateRow(path) {
@@ -2500,6 +2699,19 @@ export class VariablePanel {
       valueEl.textContent = previewOf(value);
       valueEl.className = `vqe-value vqe-value-${type}`;
     }
+    if (type === 'boolean') {
+      const toggleBtn = row.querySelector('[data-act="inline-toggle"]');
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('is-on', Boolean(value));
+        toggleBtn.setAttribute('aria-checked', String(Boolean(value)));
+        toggleBtn.title = `点击切换为 ${!value}`;
+      }
+    }
+    row.classList.remove('is-inline-flash');
+    void row.offsetWidth;
+    row.classList.add('is-inline-flash');
+    clearTimeout(row._vqeFlashTimer);
+    row._vqeFlashTimer = setTimeout(() => row.classList.remove('is-inline-flash'), 480);
   }
 
   onStoreChange(event) {
@@ -2576,6 +2788,15 @@ export class VariablePanel {
     const closeSheetTarget = event.target.closest('[data-close-sheet]');
     if (closeSheetTarget) {
       this.closeSheet();
+      return;
+    }
+
+    const inlineTarget = event.target.closest(
+      '[data-act="inline-toggle"], [data-act="inline-dec"], [data-act="inline-inc"]',
+    );
+    if (inlineTarget) {
+      event.stopPropagation();
+      this.handleAction(inlineTarget.dataset.act, inlineTarget, event);
       return;
     }
 
@@ -3705,6 +3926,67 @@ export class VariablePanel {
       case 'clear-search':
         this.clearSearch();
         return;
+      case 'expand-all':
+        this.expandAll();
+        return;
+      case 'collapse-all':
+        this.collapseAll();
+        return;
+      case 'toggle-quick-filter':
+        this.toggleQuickFilter();
+        return;
+      case 'refresh-vars':
+        await this.loadCurrent();
+        this.toast('已刷新当前变量', { type: 'info', inline: true });
+        return;
+      case 'inline-toggle': {
+        if (!this.canEditCurrent()) {
+          this.toast('当前范围不可编辑', { type: 'warn', inline: true });
+          return;
+        }
+        const row = element.closest('.vqe-row');
+        if (!row) return;
+        let path;
+        try {
+          path = JSON.parse(row.dataset.path);
+        } catch {
+          return;
+        }
+        const current = getAtPath(this.store.data, path);
+        if (typeof current !== 'boolean') return;
+        const next = !current;
+        this.store.setValue(path, next);
+        this.toast(`${displayKey(path, this.store.data)} → ${next}`, {
+          type: 'success',
+          inline: true,
+        });
+        return;
+      }
+      case 'inline-dec':
+      case 'inline-inc': {
+        if (!this.canEditCurrent()) {
+          this.toast('当前范围不可编辑', { type: 'warn', inline: true });
+          return;
+        }
+        const row = element.closest('.vqe-row');
+        if (!row) return;
+        let path;
+        try {
+          path = JSON.parse(row.dataset.path);
+        } catch {
+          return;
+        }
+        const current = getAtPath(this.store.data, path);
+        if (typeof current !== 'number' || !Number.isFinite(current)) return;
+        const delta = action === 'inline-inc' ? 1 : -1;
+        const next = Math.round((current + delta) * 1e6) / 1e6;
+        this.store.setValue(path, next);
+        this.toast(`${displayKey(path, this.store.data)}: ${current} → ${next}`, {
+          type: 'info',
+          inline: true,
+        });
+        return;
+      }
       case 'prev-floor':
         this.stepFloor(-1);
         return;
@@ -4141,9 +4423,12 @@ export class VariablePanel {
     }
   }
 
-  toast(message, { type = 'info', action = null } = {}) {
+  toast(message, { type = 'info', action = null, inline = false } = {}) {
     if (!this.toastHost) return;
-    const toast = el('div', { className: `vqe-toast is-${type}` });
+    if (inline) {
+      this.toastHost.querySelectorAll('.vqe-toast.is-inline').forEach(node => node.remove());
+    }
+    const toast = el('div', { className: `vqe-toast is-${type}${inline ? ' is-inline' : ''}` });
     toast.append(el('span', { className: 'vqe-toast-text', text: message }));
     if (action) {
       const button = el('button', {
@@ -4165,7 +4450,7 @@ export class VariablePanel {
     setTimeout(() => {
       toast.classList.remove('is-show');
       setTimeout(() => toast.remove(), 220);
-    }, 3400);
+    }, inline ? 2000 : 3400);
   }
 
   updateViewportVars() {
