@@ -469,13 +469,13 @@ export function readChatVariables() {
   if (helper && typeof helper.getVariables === 'function') {
     try {
       const value = helper.getVariables({ type: 'chat' });
-      return isContainer(value) ? value : {};
+      return isContainer(value) ? clone(value) : {};
     } catch (error) {
       console.warn('[变量速改] 酒馆助手读取聊天变量失败，改用原生对象', error);
     }
   }
   const metadata = getChatMetadata();
-  return isContainer(metadata?.variables) ? metadata.variables : {};
+  return isContainer(metadata?.variables) ? clone(metadata.variables) : {};
 }
 
 export function writeChatVariables(data) {
@@ -697,6 +697,14 @@ export function storageGet(key, fallback) {
 export function storageSet(key, value) {
   try {
     localStorage.setItem(`vqe:${key}`, JSON.stringify(value));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function storageRemove(key) {
+  try {
+    localStorage.removeItem(`vqe:${key}`);
   } catch {
     /* ignore */
   }

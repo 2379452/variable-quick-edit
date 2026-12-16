@@ -250,7 +250,7 @@ export function detectVariableIssues(
   const issues = [];
   const seen = new Set();
   let truncated = false;
-  const destined = scope === 'message' && looksLikeDestined(data);
+  const destined = (scope === 'message' || scope === 'chat') && looksLikeDestined(data);
   const meta = { scope, messageId, swipeIndex, label, chatId, characterKey };
 
   const push = issue => {

@@ -212,7 +212,7 @@ export class VariablePanel {
     this.mounted = false;
     this.isOpen = false;
     const savedTab = storageGet('tab', 'message');
-    this.tab = ['message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'message';
+    this.tab = ['chat', 'message', 'character', 'monitor'].includes(savedTab) ? savedTab : 'message';
     this.search = '';
     this.searchTimer = null;
     this.quickFilterNumericBool = false;
@@ -224,7 +224,7 @@ export class VariablePanel {
     this.monitorQuery = '';
     this.monitorShowTechnical = false;
     this.monitorQueryTimer = null;
-    this.monitorOpenSections = new Set();
+    this.monitorOpenSections = new Set(['chat']);
     this.ignoredRepairs = new Set();
     this.repairIssues = [];
     this.repairContext = null;
@@ -286,6 +286,7 @@ export class VariablePanel {
           <div class="vqe-tabs" role="tablist" aria-label="变量范围">
             <button class="vqe-tab is-active" type="button" role="tab" data-tab="message" aria-selected="true">楼层变量</button>
             <button class="vqe-tab" type="button" role="tab" data-tab="character" aria-selected="false">角色变量</button>
+            <button class="vqe-tab" type="button" role="tab" data-tab="chat" aria-selected="false">聊天变量</button>
             <button class="vqe-tab" type="button" role="tab" data-tab="monitor" aria-selected="false">
               变量监控
               <span class="vqe-tab-badge" hidden></span>
@@ -433,7 +434,7 @@ export class VariablePanel {
     this.updateViewportVars();
 
     const savedTab = storageGet('tab', this.tab);
-    if (['message', 'character', 'monitor'].includes(savedTab)) this.tab = savedTab;
+    if (['chat', 'message', 'character', 'monitor'].includes(savedTab)) this.tab = savedTab;
     else this.tab = 'message';
     this.refreshMessages();
 
@@ -1747,67 +1748,21 @@ export class VariablePanel {
   }
 
   collectRepairContexts() {
-    const contexts = [];
-    const seen = new Set();
-    const add = context => {
-      const key = `${context.scope}|${context.messageId ?? ''}|${context.swipeIndex ?? ''}|${context.characterKey ?? ''}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      contexts.push(context);
-    };
-
-    const parseMessageKey = key => {
-      const [kind, messageId, swipeIndex] = String(key || '').split(':');
-      if (kind !== 'message') return null;
-      return { messageId: Number(messageId), swipeIndex: Number(swipeIndex) };
-    };
-
+    if (!hasOpenChat()) return [];
     const chatId = getChatId();
-
-    if (this.monitor.latestKey) {
-      const parsed = parseMessageKey(this.monitor.latestKey);
-      const data = this.monitor.snapshots.get(this.monitor.latestKey);
-      if (parsed && isContainer(data)) {
-        add({
-          scope: 'message',
-          ...parsed,
-          chatId,
-          label: `第 ${parsed.messageId + 1} 楼`,
-          data,
-        });
-      }
-    }
-
-    if (this.monitor.activeKey && this.monitor.activeKey !== this.monitor.latestKey) {
-      const parsed = parseMessageKey(this.monitor.activeKey);
-      const data = this.monitor.snapshots.get(this.monitor.activeKey);
-      if (parsed && isContainer(data)) {
-        add({
-          scope: 'message',
-          ...parsed,
-          chatId,
-          label: `第 ${parsed.messageId + 1} 楼（历史）`,
-          data,
-        });
-      }
-    }
-
-    if (this.monitor.characterKey) {
-      const data = this.monitor.snapshots.get(`character:${this.monitor.characterKey}`);
-      if (isContainer(data)) {
-        add({
-          scope: 'character',
-          messageId: null,
-          swipeIndex: null,
-          chatId,
-          characterKey: this.monitor.characterKey,
-          label: this.monitor.characterName || '当前角色',
-          data,
-        });
-      }
-    }
-
-    return contexts;
+    const cached = this.monitor.snapshots.get('chat');
+    const data = isContainer(cached) ? cached : readChatVariables();
+    if (!isContainer(data)) return [];
+    return [
+      {
+        scope: 'chat',
+        messageId: null,
+        swipeIndex: null,
+        chatId,
+        label: '聊天变量',
+        data,
+      },
+    ];
   }
 
   collectRepairIssues() {
@@ -1993,7 +1948,7 @@ export class VariablePanel {
   }
 
   assertRepairContext(issue) {
-    if (issue.scope === 'message' && issue.chatId && issue.chatId !== getChatId()) {
+    if ((issue.scope === 'message' || issue.scope === 'chat') && issue.chatId && issue.chatId !== getChatId()) {
       throw new Error('聊天已经切换，请重新检测后再修复');
     }
     if (issue.scope === 'message') {
@@ -2010,7 +1965,9 @@ export class VariablePanel {
 
   async writeRepairData(issue, data) {
     this.assertRepairContext(issue);
-    if (issue.scope === 'message') {
+    if (issue.scope === 'chat') {
+      await writeChatVariables(data);
+    } else if (issue.scope === 'message') {
       await writeMessageVariables(issue.messageId, issue.swipeIndex, data);
     } else if (issue.scope === 'character') {
       await writeCharacterVariables(data);
@@ -2031,9 +1988,11 @@ export class VariablePanel {
     try {
       this.assertRepairContext(issue);
       const data =
-        issue.scope === 'message'
-          ? readMessageVariables(issue.messageId, issue.swipeIndex)
-          : readCharacterVariables();
+        issue.scope === 'chat'
+          ? readChatVariables()
+          : issue.scope === 'message'
+            ? readMessageVariables(issue.messageId, issue.swipeIndex)
+            : readCharacterVariables();
 
       let inverse;
 
@@ -2138,6 +2097,7 @@ export class VariablePanel {
     this.monitor.markLocalWrite();
     this.monitor.poll();
     const viewing =
+      (issue.scope === 'chat' && this.tab === 'chat') ||
       (issue.scope === 'message' &&
         this.tab === 'message' &&
         this.messageId === issue.messageId &&
@@ -2151,9 +2111,11 @@ export class VariablePanel {
     try {
       this.assertRepairContext(issue);
       const data =
-        issue.scope === 'message'
-          ? readMessageVariables(issue.messageId, issue.swipeIndex)
-          : readCharacterVariables();
+        issue.scope === 'chat'
+          ? readChatVariables()
+          : issue.scope === 'message'
+            ? readMessageVariables(issue.messageId, issue.swipeIndex)
+            : readCharacterVariables();
 
       if (inverse.kind === 'move') {
         const problem = validatePathMove(data, inverse.from, inverse.to);
@@ -2194,7 +2156,9 @@ export class VariablePanel {
   }
 
   async locateRepairIssue(issue) {
-    if (issue.scope === 'message') {
+    if (issue.scope === 'chat') {
+      if (this.tab !== 'chat') await this.setTab('chat');
+    } else if (issue.scope === 'message') {
       if (!this.messages.some(message => message.id === issue.messageId)) {
         this.toast('这条问题所在的楼层已经不存在了', { type: 'warn' });
         return;
@@ -2215,12 +2179,6 @@ export class VariablePanel {
       return;
     }
     this.openEditor(issue.path);
-  }
-
-  currentMonitorFloor() {
-    const [kind, messageId, swipeIndex] = String(this.monitor.latestKey || '').split(':');
-    if (kind !== 'message') return null;
-    return { messageId: Number(messageId), swipeIndex: Number(swipeIndex) };
   }
 
   renderMonitor() {
@@ -2282,23 +2240,19 @@ export class VariablePanel {
     });
     technicalLabel.append(technicalInput, el('span', { text: '技术项' }));
 
-    const tools = el('div', { className: 'vqe-monitor-tools' }, [filter, technicalLabel]);
+    const allEntries = [...this.monitor.entries].reverse().filter(entry => entry.scope === 'chat');
+    const clearButton = makeButton('清空', {
+      action: 'monitor-clear',
+      icon: 'trash',
+      className: 'vqe-btn small',
+    });
+    clearButton.disabled = allEntries.length === 0;
+    const tools = el('div', { className: 'vqe-monitor-tools' }, [filter, technicalLabel, clearButton]);
 
     const list = el('div', { className: 'vqe-monitor-sections' });
-    const currentFloor = this.currentMonitorFloor();
-    const allEntries = [...this.monitor.entries].reverse().filter(entry => entry.scope !== 'chat');
     const query = this.monitorQuery.toLowerCase();
     const entries = allEntries.filter(entry => {
-      if (entry.scope === 'message') {
-        if (
-          !currentFloor ||
-          entry.messageId !== currentFloor.messageId ||
-          entry.swipeIndex !== currentFloor.swipeIndex
-        ) {
-          return false;
-        }
-      }
-      if (this.isPathHidden(entry.path, entry.scope || 'message')) return false;
+      if (this.isPathHidden(entry.path, 'chat')) return false;
       if (!this.monitorShowTechnical && this.isTechnicalEntry(entry)) return false;
       if (!query) return true;
       const text = `${pathToText(entry.path)} ${monitorPreviewOf(entry.newValue)}`.toLowerCase();
@@ -2312,8 +2266,8 @@ export class VariablePanel {
       list.append(
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('bell', 26)]),
-          el('strong', { text: '还没有检测到变量变化' }),
-          el('span', { text: 'AI 更新变量、脚本写入或你手动修改后，会在这里留下记录。' }),
+          el('strong', { text: '还没有检测到聊天变量变化' }),
+          el('span', { text: '只监控聊天变量；AI 更新、脚本写入或你手动修改后，会跨楼层与刷新持久保留。' }),
         ]),
       );
     } else if (entries.length === 0 && repairIssues.length === 0) {
@@ -2321,7 +2275,7 @@ export class VariablePanel {
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('search', 26)]),
           el('strong', { text: '没有符合筛选的变化' }),
-          el('span', { text: '可能被关键词、技术项或变量过滤隐藏了；到对应变量页的「过滤」里可以恢复。' }),
+          el('span', { text: '可能被关键词、技术项或聊天变量的「过滤」隐藏了；取消过滤后会重新显示。' }),
           makeButton('清空筛选', {
             action: 'monitor-clear-filter',
             icon: 'close',
@@ -2333,7 +2287,7 @@ export class VariablePanel {
       list.append(
         el('div', {
           className: 'vqe-monitor-section-hint',
-          text: '待修复单独列出；楼层 / 角色变化点开分组查看。',
+          text: '只监控聊天变量；待修复单独列出，历史记录跨楼层与刷新持久保留。',
         }),
       );
 
@@ -2348,8 +2302,7 @@ export class VariablePanel {
 
       for (const section of [
         { key: 'repair', title: '待修复变量', icon: 'warning' },
-        { key: 'message', title: '楼层变量', icon: 'layers' },
-        { key: 'character', title: '角色变量', icon: 'user' },
+        { key: 'chat', title: '聊天变量', icon: 'chat' },
       ]) {
         const isRepair = section.key === 'repair';
         const scopeEntries = isRepair ? [] : entries.filter(entry => entry.scope === section.key);
@@ -2360,11 +2313,11 @@ export class VariablePanel {
           ? repairIssues.length > 0
             ? `错误 ${repairSeverity.error} · 疑似 ${repairSeverity.warning} · 提醒 ${repairSeverity.info}${repairIssues.truncated ? ' · 已截断' : ''}`
             : '没有发现明显问题'
-          : section.key === 'character'
-            ? first?.characterName || '当前角色'
-            : first
-              ? `最近第 ${first.messageId + 1} 楼 · Swipe ${first.swipeIndex + 1}`
-              : '当前楼层变量';
+          : first
+            ? Number.isInteger(first.messageId) && first.messageId >= 0
+              ? `最近第 ${first.messageId + 1} 楼 · Swipe ${(first.swipeIndex ?? 0) + 1}`
+              : '聊天变量变更记录'
+            : '只监控聊天变量';
 
         const card = el('div', {
           className: `vqe-monitor-section${open ? ' is-open' : ''}${isRepair && repairIssues.length > 0 ? ' is-warning' : ''}`,
@@ -2488,7 +2441,7 @@ export class VariablePanel {
     const groups = [];
     let current = null;
     for (const entry of entries) {
-      const key = `${entry.scope}|${entry.messageId}|${entry.swipeIndex}|${entry.characterKey || ''}`;
+      const key = `${entry.scope}|${entry.messageId ?? ''}|${entry.swipeIndex ?? ''}|${entry.characterKey || ''}`;
       if (!current || current.key !== key) {
         current = {
           key,
@@ -2507,7 +2460,9 @@ export class VariablePanel {
       const groupEl = el('div', { className: 'vqe-monitor-group' });
       const scopeText =
         group.scope === 'chat'
-          ? '聊天变量'
+          ? Number.isInteger(group.messageId) && group.messageId >= 0
+            ? `聊天变量 · 第 ${group.messageId + 1} 楼 · Swipe ${(group.swipeIndex ?? 0) + 1}`
+            : '聊天变量'
           : group.scope === 'character'
             ? group.characterName || '角色变量'
             : `第 ${group.messageId + 1} 楼 · Swipe ${group.swipeIndex + 1}`;
@@ -2538,7 +2493,13 @@ export class VariablePanel {
         text: entry.manual ? '你' : '外部',
         title: entry.manual ? '这次修改来自变量速改' : '这次修改来自 AI / 其他脚本',
       }),
-    ]);
+      entry.at
+        ? el('span', {
+            className: 'vqe-monitor-time',
+            text: formatTime(entry.at),
+          })
+        : null,
+    ].filter(Boolean));
 
     const diff = el('div', { className: 'vqe-monitor-diff' });
     const fullTitle = () => {
@@ -4015,6 +3976,14 @@ export class VariablePanel {
         this.monitorQuery = '';
         this.monitorShowTechnical = false;
         this.renderMonitor();
+        return;
+      case 'monitor-clear':
+        this.monitor.clear();
+        this.monitorUnseen = 0;
+        this.renderMonitor();
+        this.renderFooter();
+        this.renderStatus();
+        this.toast('已清空当前聊天的监控记录', { type: 'info' });
         return;
       case 'repair-open': {
         const issue = this.repairIssues.find(item => item.id === element.dataset.id);

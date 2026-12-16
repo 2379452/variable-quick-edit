@@ -1,26 +1,92 @@
 /**
  * 变量速改 · 变量监控
  *
- * 后台低频轮询当前聊天的「聊天变量」和「最新楼层变量」，
- * 用 diff 记录变化（路径、旧值、新值），供监控页展示和回滚。
+ * 只监控当前聊天的「聊天变量」：
+ * - 在后台轮询与酒馆消息事件触发时，持续对比聊天变量变化；
+ * - 新增楼层、切换 Swipe 或页面刷新/重载时不会丢失基线与历史记录；
+ * - 按 chatId 将历史变更与最新快照持久化到 localStorage，跨刷新保留。
  */
 
 import {
   diffVariables,
-  getCharacterInfo,
-  getCharacterKey,
   getChatId,
   getSwipeInfo,
   hasOpenChat,
+  isContainer,
   latestMessageId,
   listMessages,
-  readCharacterVariables,
-  readMessageVariables,
+  onTavernEvent,
+  readChatVariables,
   safeStringify,
+  storageGet,
+  storageRemove,
+  storageSet,
+  tavernEventTypes,
 } from './core.js';
 
 const POLL_MS = 2200;
+const QUICK_POLL_DELAY_MS = 350;
 const MAX_ENTRIES = 300;
+const MAX_PERSISTED_CHATS = 8;
+const MONITOR_INDEX_KEY = 'monitor:index';
+
+function chatStorageKey(chatId) {
+  return `monitor:chat:${encodeURIComponent(String(chatId || ''))}`;
+}
+
+function isRealChatId(chatId) {
+  return Boolean(chatId) && chatId !== 'no-chat';
+}
+
+function currentFloorContext() {
+  try {
+    const messages = listMessages();
+    const id = latestMessageId(messages);
+    if (id >= 0) {
+      const info = getSwipeInfo(id);
+      return {
+        messageId: id,
+        swipeIndex: info.current,
+        floorKey: `message:${id}:${info.current}`,
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { messageId: null, swipeIndex: null, floorKey: '' };
+}
+
+function sanitizePersistedEntries(rawEntries, chatId) {
+  if (!Array.isArray(rawEntries)) return [];
+  const entries = [];
+  for (const item of rawEntries) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.scope !== 'chat') continue;
+    if (!Array.isArray(item.path) || typeof item.kind !== 'string') continue;
+
+    const entry = {
+      id: Number.isFinite(Number(item.id)) ? Number(item.id) : entries.length + 1,
+      at: Number.isFinite(Number(item.at)) ? Number(item.at) : Date.now(),
+      chatId: String(item.chatId || chatId),
+      scope: 'chat',
+      messageId: Number.isInteger(item.messageId) && item.messageId >= 0 ? item.messageId : null,
+      swipeIndex: Number.isInteger(item.swipeIndex) && item.swipeIndex >= 0 ? item.swipeIndex : null,
+      characterKey: '',
+      characterName: '',
+      manual: Boolean(item.manual),
+      path: item.path.slice(),
+      kind: item.kind,
+    };
+    if (item.kind !== 'added') entry.oldValue = item.oldValue;
+    if (item.kind !== 'removed') entry.newValue = item.newValue;
+    if (typeof item.delta === 'number') entry.delta = item.delta;
+    entries.push(entry);
+  }
+  if (entries.length > MAX_ENTRIES) {
+    return entries.slice(entries.length - MAX_ENTRIES);
+  }
+  return entries;
+}
 
 export class VariableMonitor {
   constructor({ onChange = () => {}, isManual = null } = {}) {
@@ -31,16 +97,12 @@ export class VariableMonitor {
     this.snapshots = new Map();
     this.chatId = getChatId();
     this.latestKey = null;
-    this.activeKey = null;
-    this.activeMessage = null;
-    this.characterKey = '';
-    this.characterName = '';
-    this.latestText = '';
-    this.activeText = '';
-    this.characterText = '';
+    this.chatText = '';
 
     this.paused = false;
     this.timer = null;
+    this.quickPollTimer = null;
+    this.unsubs = [];
     this.seq = 0;
     this.lastPollAt = 0;
     this.lastLocalWriteAt = 0;
@@ -53,9 +115,10 @@ export class VariableMonitor {
   start() {
     if (this.timer) return;
     this.chatId = getChatId();
-    this.captureBaselines();
+    this.syncChatState({ emitReset: false });
     this.timer = window.setInterval(() => this.poll(), POLL_MS);
     document.addEventListener('visibilitychange', this.onVisibility);
+    this.bindTavernEvents();
   }
 
   stop() {
@@ -63,111 +126,209 @@ export class VariableMonitor {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.quickPollTimer) {
+      clearTimeout(this.quickPollTimer);
+      this.quickPollTimer = null;
+    }
+    this.unbindTavernEvents();
     document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
+  bindTavernEvents() {
+    this.unbindTavernEvents();
+    const types = tavernEventTypes();
+    const bind = (name, handler) => {
+      const type = types[name];
+      if (type) this.unsubs.push(onTavernEvent(type, handler));
+    };
+
+    bind('CHAT_CHANGED', () => this.poll());
+    for (const eventName of [
+      'MESSAGE_RECEIVED',
+      'MESSAGE_SENT',
+      'GENERATION_ENDED',
+      'MESSAGE_SWIPED',
+      'MESSAGE_UPDATED',
+      'MESSAGE_EDITED',
+      'MESSAGE_DELETED',
+    ]) {
+      bind(eventName, () => this.scheduleQuickPoll());
+    }
+  }
+
+  unbindTavernEvents() {
+    for (const unsubscribe of this.unsubs) {
+      try {
+        unsubscribe();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.unsubs = [];
+  }
+
+  scheduleQuickPoll() {
+    if (this.paused || document.hidden) return;
+    this.poll();
+    if (this.quickPollTimer) clearTimeout(this.quickPollTimer);
+    this.quickPollTimer = window.setTimeout(() => {
+      this.quickPollTimer = null;
+      this.poll();
+    }, QUICK_POLL_DELAY_MS);
+  }
+
   reset() {
-    this.entries = [];
-    this.snapshots.clear();
-    this.latestKey = null;
-    this.activeKey = null;
-    this.activeMessage = null;
-    this.characterKey = '';
-    this.characterName = '';
-    this.latestText = '';
-    this.activeText = '';
-    this.characterText = '';
     this.chatId = getChatId();
-    this.captureBaselines();
-    this.emit('reset');
+    this.syncChatState({ emitReset: true });
+  }
+
+  loadStateForChat(chatId) {
+    if (!isRealChatId(chatId)) {
+      return { entries: [], seq: 0, snapshot: null };
+    }
+    const saved = storageGet(chatStorageKey(chatId), null);
+    if (!saved || typeof saved !== 'object') {
+      return { entries: [], seq: 0, snapshot: null };
+    }
+    const entries = sanitizePersistedEntries(saved.entries, chatId);
+    const maxEntryId = entries.reduce((max, entry) => Math.max(max, entry.id), 0);
+    const seq = Math.max(maxEntryId, Number(saved.seq) || 0);
+    const snapshot = isContainer(saved.snapshot) ? saved.snapshot : null;
+    return { entries, seq, snapshot };
+  }
+
+  persistState() {
+    if (!hasOpenChat() || !isRealChatId(this.chatId)) return;
+
+    const index = storageGet(MONITOR_INDEX_KEY, []);
+    const nextIndex = Array.isArray(index)
+      ? index.filter(id => typeof id === 'string' && isRealChatId(id) && id !== this.chatId)
+      : [];
+    nextIndex.push(this.chatId);
+    while (nextIndex.length > MAX_PERSISTED_CHATS) {
+      const evicted = nextIndex.shift();
+      if (evicted) storageRemove(chatStorageKey(evicted));
+    }
+    storageSet(MONITOR_INDEX_KEY, nextIndex);
+
+    const key = `vqe:${chatStorageKey(this.chatId)}`;
+    const snapshot = this.snapshots.get('chat') ?? null;
+
+    const tryWrite = (entriesToSave, snapshotToSave) => {
+      try {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            chatId: this.chatId,
+            seq: this.seq,
+            entries: entriesToSave,
+            snapshot: snapshotToSave,
+          }),
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (tryWrite(this.entries, snapshot)) return;
+    for (const limit of [150, 80, 30, 10]) {
+      const trimmed = this.entries.slice(-limit);
+      if (tryWrite(trimmed, snapshot)) {
+        this.entries = trimmed;
+        return;
+      }
+    }
+    tryWrite(this.entries.slice(-20), null);
+  }
+
+  syncChatState({ emitReset = false } = {}) {
+    if (!hasOpenChat() || !isRealChatId(this.chatId)) {
+      this.entries = [];
+      this.snapshots.clear();
+      this.latestKey = null;
+      this.chatText = '';
+      this.seq = 0;
+      if (emitReset) this.emit('reset');
+      return;
+    }
+
+    const saved = this.loadStateForChat(this.chatId);
+    this.entries = saved.entries;
+    this.seq = saved.seq;
+    this.snapshots.clear();
+
+    const floor = currentFloorContext();
+    this.latestKey = floor.floorKey || null;
+
+    let current = {};
+    try {
+      current = readChatVariables();
+    } catch {
+      current = {};
+    }
+    const currentText = safeStringify(current);
+
+    if (saved.snapshot) {
+      const before = saved.snapshot;
+      const beforeText = safeStringify(before);
+      this.snapshots.set('chat', before);
+      this.chatText = beforeText;
+      if (emitReset) this.emit('reset');
+
+      if (!this.paused && currentText !== beforeText) {
+        const changes = diffVariables(before, current);
+        this.snapshots.set('chat', current);
+        this.chatText = currentText;
+        const nextEntries = [];
+        this.pushChanges(nextEntries, changes, {
+          scope: 'chat',
+          messageId: floor.messageId,
+          swipeIndex: floor.swipeIndex,
+        });
+        if (nextEntries.length > 0) {
+          this.entries.push(...nextEntries);
+          if (this.entries.length > MAX_ENTRIES) {
+            this.entries.splice(0, this.entries.length - MAX_ENTRIES);
+          }
+          this.persistState();
+          this.emit('entries', nextEntries.length);
+          return;
+        }
+      }
+
+      this.snapshots.set('chat', current);
+      this.chatText = currentText;
+      this.persistState();
+      return;
+    }
+
+    this.snapshots.set('chat', current);
+    this.chatText = currentText;
+    this.persistState();
+    if (emitReset) this.emit('reset');
   }
 
   captureBaselines() {
-    if (!hasOpenChat()) return;
-
+    if (!hasOpenChat() || !isRealChatId(this.chatId)) return;
     try {
-      const messages = listMessages();
-      const id = latestMessageId(messages);
-      if (id >= 0) {
-        const info = getSwipeInfo(id);
-        const key = `message:${id}:${info.current}`;
-        const snapshot = readMessageVariables(id, info.current);
-        this.latestKey = key;
-        this.snapshots.set(key, snapshot);
-        this.latestText = safeStringify(snapshot);
-      } else {
-        this.latestText = '';
-      }
-    } catch {
-      /* ignore */
-    }
-
-    if (this.activeMessage) {
-      const { messageId, swipeIndex } = this.activeMessage;
-      const key = `message:${messageId}:${swipeIndex}`;
-      this.activeKey = key;
-      try {
-        const snapshot = readMessageVariables(messageId, swipeIndex);
-        this.snapshots.set(key, snapshot);
-        this.activeText = safeStringify(snapshot);
-      } catch {
-        /* ignore */
-      }
-    }
-
-    try {
-      const info = getCharacterInfo();
-      if (info) {
-        const key = getCharacterKey(info);
-        const snapshot = readCharacterVariables();
-        this.characterKey = key;
-        this.characterName = info.name;
-        this.snapshots.set(`character:${key}`, snapshot);
-        this.characterText = safeStringify(snapshot);
-      } else {
-        this.characterKey = '';
-        this.characterName = '';
-        this.characterText = '';
-      }
+      const floor = currentFloorContext();
+      this.latestKey = floor.floorKey || null;
+      const snapshot = readChatVariables();
+      this.snapshots.set('chat', snapshot);
+      this.chatText = safeStringify(snapshot);
+      this.persistState();
     } catch {
       /* ignore */
     }
   }
 
-  setActiveMessage(messageId, swipeIndex) {
-    if (!Number.isFinite(Number(messageId)) || Number(messageId) < 0) {
-      this.clearActiveMessage();
-      return;
-    }
-    const id = Number(messageId);
-    const swipe = Number(swipeIndex) || 0;
-    const key = `message:${id}:${swipe}`;
-    if (key === this.activeKey) return;
-
-    const previous = this.activeKey;
-    this.activeMessage = { messageId: id, swipeIndex: swipe };
-    this.activeKey = key;
-    if (previous && previous !== this.latestKey) this.snapshots.delete(previous);
-    if (!this.snapshots.has(key)) {
-      try {
-        const snapshot = readMessageVariables(id, swipe);
-        this.snapshots.set(key, snapshot);
-        this.activeText = safeStringify(snapshot);
-      } catch {
-        /* ignore */
-      }
-    } else {
-      this.activeText = safeStringify(this.snapshots.get(key));
-    }
+  setActiveMessage() {
+    /* 只监控聊天变量，不再跟踪单独的楼层浏览快照 */
   }
 
   clearActiveMessage() {
-    if (this.activeKey && this.activeKey !== this.latestKey) {
-      this.snapshots.delete(this.activeKey);
-    }
-    this.activeKey = null;
-    this.activeMessage = null;
-    this.activeText = '';
+    /* 只监控聊天变量，保留接口兼容 */
   }
 
   markLocalWrite() {
@@ -180,24 +341,17 @@ export class VariableMonitor {
       const chatId = getChatId();
       if (chatId !== this.chatId) {
         this.chatId = chatId;
-        this.entries = [];
-        this.snapshots.clear();
-        this.latestKey = null;
-        this.activeKey = null;
-        this.activeMessage = null;
-        this.characterKey = '';
-        this.characterName = '';
-        this.latestText = '';
-        this.activeText = '';
-        this.characterText = '';
+        this.syncChatState({ emitReset: true });
+      } else {
+        this.captureBaselines();
       }
-      this.captureBaselines();
     }
     this.emit('paused');
   }
 
   clear() {
     this.entries = [];
+    this.persistState();
     this.emit('cleared');
   }
 
@@ -211,29 +365,17 @@ export class VariableMonitor {
     const chatId = getChatId();
     if (chatId !== this.chatId) {
       this.chatId = chatId;
-      this.entries = [];
-      this.snapshots.clear();
-      this.latestKey = null;
-      this.activeKey = this.activeMessage
-        ? `message:${this.activeMessage.messageId}:${this.activeMessage.swipeIndex}`
-        : null;
-      this.latestText = '';
-      this.activeText = '';
-      this.characterText = '';
-      this.captureBaselines();
-      this.emit('reset');
+      this.syncChatState({ emitReset: true });
       return;
     }
 
-    if (!hasOpenChat()) return;
+    if (!hasOpenChat() || !isRealChatId(chatId)) return;
 
     const nextEntries = [];
     try {
-      this.pollLatest(nextEntries);
-      this.pollActive(nextEntries);
-      this.pollCharacter(nextEntries);
+      this.pollChat(nextEntries);
     } catch (error) {
-      console.warn('[变量速改] 变量监控读取失败', error);
+      console.warn('[变量速改] 聊天变量监控读取失败', error);
       return;
     }
 
@@ -244,115 +386,32 @@ export class VariableMonitor {
     if (this.entries.length > MAX_ENTRIES) {
       this.entries.splice(0, this.entries.length - MAX_ENTRIES);
     }
+    this.persistState();
     this.emit('entries', nextEntries.length);
   }
 
-  pollLatest(nextEntries) {
-    const messages = listMessages();
-    const id = latestMessageId(messages);
-    if (id < 0) return;
+  pollChat(nextEntries) {
+    const floor = currentFloorContext();
+    this.latestKey = floor.floorKey || null;
 
-    const info = getSwipeInfo(id);
-    const key = `message:${id}:${info.current}`;
-    if (key !== this.latestKey) {
-      const previous = this.latestKey;
-      const snapshot = readMessageVariables(id, info.current);
-      this.latestKey = key;
-      this.snapshots.set(key, snapshot);
-      this.latestText = safeStringify(snapshot);
-      if (previous && previous !== this.activeKey) this.snapshots.delete(previous);
-      return;
-    }
-
-    const data = readMessageVariables(id, info.current);
-    const before = this.snapshots.get(key);
-    if (!before) {
-      this.snapshots.set(key, data);
-      this.latestText = safeStringify(data);
-      return;
-    }
+    const data = readChatVariables();
     const dataText = safeStringify(data);
-    if (dataText === this.latestText) return;
+    const before = this.snapshots.get('chat');
+    if (!before) {
+      this.snapshots.set('chat', data);
+      this.chatText = dataText;
+      this.persistState();
+      return;
+    }
+    if (dataText === this.chatText) return;
 
     const changes = diffVariables(before, data);
-    this.snapshots.set(key, data);
-    this.latestText = dataText;
+    this.snapshots.set('chat', data);
+    this.chatText = dataText;
     this.pushChanges(nextEntries, changes, {
-      scope: 'message',
-      messageId: id,
-      swipeIndex: info.current,
-    });
-  }
-
-  pollActive(nextEntries) {
-    if (!this.activeMessage || this.activeKey === this.latestKey) return;
-    const { messageId, swipeIndex } = this.activeMessage;
-    const data = readMessageVariables(messageId, swipeIndex);
-    const before = this.snapshots.get(this.activeKey);
-    if (!before) {
-      this.snapshots.set(this.activeKey, data);
-      this.activeText = safeStringify(data);
-      return;
-    }
-    const dataText = safeStringify(data);
-    if (dataText === this.activeText) return;
-
-    const changes = diffVariables(before, data);
-    this.snapshots.set(this.activeKey, data);
-    this.activeText = dataText;
-    this.pushChanges(nextEntries, changes, { scope: 'message', messageId, swipeIndex });
-  }
-
-  pollCharacter(nextEntries) {
-    const info = getCharacterInfo();
-    if (!info) {
-      if (this.characterKey) {
-        const previous = this.characterKey;
-        this.characterKey = '';
-        this.characterName = '';
-        this.characterText = '';
-        this.snapshots.delete(`character:${previous}`);
-        this.entries = this.entries.filter(entry => entry.scope !== 'character');
-        this.emit('character');
-      }
-      return;
-    }
-    const key = getCharacterKey(info);
-
-    if (key !== this.characterKey) {
-      const previous = this.characterKey;
-      const snapshot = readCharacterVariables();
-      this.characterKey = key;
-      this.characterName = info.name;
-      this.snapshots.set(`character:${key}`, snapshot);
-      this.characterText = safeStringify(snapshot);
-      if (previous) this.snapshots.delete(`character:${previous}`);
-      this.entries = this.entries.filter(
-        entry => entry.scope !== 'character' || entry.characterKey === key,
-      );
-      this.emit('character');
-      return;
-    }
-
-    const data = readCharacterVariables();
-    const before = this.snapshots.get(`character:${key}`);
-    if (!before) {
-      this.snapshots.set(`character:${key}`, data);
-      this.characterText = safeStringify(data);
-      return;
-    }
-    const dataText = safeStringify(data);
-    if (dataText === this.characterText) return;
-
-    const changes = diffVariables(before, data);
-    this.snapshots.set(`character:${key}`, data);
-    this.characterText = dataText;
-    this.pushChanges(nextEntries, changes, {
-      scope: 'character',
-      messageId: null,
-      swipeIndex: null,
-      characterKey: key,
-      characterName: info.name,
+      scope: 'chat',
+      messageId: floor.messageId,
+      swipeIndex: floor.swipeIndex,
     });
   }
 
@@ -367,10 +426,10 @@ export class VariableMonitor {
         at,
         chatId: this.chatId,
         scope: meta.scope,
-        messageId: meta.messageId,
-        swipeIndex: meta.swipeIndex,
-        characterKey: meta.characterKey ?? '',
-        characterName: meta.characterName ?? '',
+        messageId: meta.messageId ?? null,
+        swipeIndex: meta.swipeIndex ?? null,
+        characterKey: '',
+        characterName: '',
         manual,
       });
     }
