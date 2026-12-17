@@ -1,10 +1,10 @@
 /**
  * 变量速改 · 变量监控
  *
- * 只监控当前聊天的「聊天变量」：
- * - 在后台轮询与酒馆消息事件触发时，持续对比聊天变量变化；
- * - 新增楼层、切换 Swipe 或页面刷新/重载时不会丢失基线与历史记录；
- * - 按 chatId 将历史变更与最新快照持久化到 localStorage，跨刷新保留。
+ * 只监控当前聊天的「楼层变量」：
+ * - 后台轮询与酒馆消息事件触发时，监控最新有效楼层变量及当前正在查看的历史楼层；
+ * - 新增楼层或切换 Swipe 时，直接与上一有效楼层对比 diff，不再仅设基线跳过；
+ * - 按 chatId 将历史变更、已记录楼层键与最近快照持久化到 localStorage，跨刷新保留。
  */
 
 import {
@@ -13,10 +13,9 @@ import {
   getSwipeInfo,
   hasOpenChat,
   isContainer,
-  latestMessageId,
   listMessages,
   onTavernEvent,
-  readChatVariables,
+  readMessageVariables,
   safeStringify,
   storageGet,
   storageRemove,
@@ -28,6 +27,9 @@ const POLL_MS = 2200;
 const QUICK_POLL_DELAY_MS = 350;
 const MAX_ENTRIES = 300;
 const MAX_PERSISTED_CHATS = 8;
+const MAX_MEMORY_SNAPSHOTS = 16;
+const MAX_PERSISTED_SNAPSHOTS = 3;
+const MAX_KNOWN_KEYS = 40;
 const MONITOR_INDEX_KEY = 'monitor:index';
 
 function chatStorageKey(chatId) {
@@ -38,22 +40,57 @@ function isRealChatId(chatId) {
   return Boolean(chatId) && chatId !== 'no-chat';
 }
 
-function currentFloorContext() {
-  try {
-    const messages = listMessages();
-    const id = latestMessageId(messages);
-    if (id >= 0) {
-      const info = getSwipeInfo(id);
+function hasVariablesData(data) {
+  if (!isContainer(data)) return false;
+  return Array.isArray(data) ? data.length > 0 : Object.keys(data).length > 0;
+}
+
+function messageKey(messageId, swipeIndex) {
+  return `message:${messageId}:${swipeIndex}`;
+}
+
+function parseMessageKey(key) {
+  const [kind, messageId, swipeIndex] = String(key || '').split(':');
+  if (kind !== 'message') return null;
+  const id = Number(messageId);
+  const swipe = Number(swipeIndex);
+  if (!Number.isInteger(id) || id < 0 || !Number.isInteger(swipe) || swipe < 0) return null;
+  return { messageId: id, swipeIndex: swipe };
+}
+
+function findLatestVariableFloor(messages = listMessages()) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const id = messages[i].id;
+    const info = getSwipeInfo(id);
+    const data = readMessageVariables(id, info.current);
+    if (hasVariablesData(data)) {
       return {
         messageId: id,
         swipeIndex: info.current,
-        floorKey: `message:${id}:${info.current}`,
+        key: messageKey(id, info.current),
+        data,
       };
     }
-  } catch {
-    /* ignore */
   }
-  return { messageId: null, swipeIndex: null, floorKey: '' };
+  return null;
+}
+
+function findPreviousVariableFloor(beforeMessageId, messages = listMessages()) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const id = messages[i].id;
+    if (id >= beforeMessageId) continue;
+    const info = getSwipeInfo(id);
+    const data = readMessageVariables(id, info.current);
+    if (hasVariablesData(data)) {
+      return {
+        messageId: id,
+        swipeIndex: info.current,
+        key: messageKey(id, info.current),
+        data,
+      };
+    }
+  }
+  return null;
 }
 
 function sanitizePersistedEntries(rawEntries, chatId) {
@@ -61,16 +98,17 @@ function sanitizePersistedEntries(rawEntries, chatId) {
   const entries = [];
   for (const item of rawEntries) {
     if (!item || typeof item !== 'object') continue;
-    if (item.scope !== 'chat') continue;
+    if (item.scope !== 'message') continue;
     if (!Array.isArray(item.path) || typeof item.kind !== 'string') continue;
+    if (!Number.isInteger(item.messageId) || item.messageId < 0) continue;
 
     const entry = {
       id: Number.isFinite(Number(item.id)) ? Number(item.id) : entries.length + 1,
       at: Number.isFinite(Number(item.at)) ? Number(item.at) : Date.now(),
       chatId: String(item.chatId || chatId),
-      scope: 'chat',
-      messageId: Number.isInteger(item.messageId) && item.messageId >= 0 ? item.messageId : null,
-      swipeIndex: Number.isInteger(item.swipeIndex) && item.swipeIndex >= 0 ? item.swipeIndex : null,
+      scope: 'message',
+      messageId: item.messageId,
+      swipeIndex: Number.isInteger(item.swipeIndex) && item.swipeIndex >= 0 ? item.swipeIndex : 0,
       characterKey: '',
       characterName: '',
       manual: Boolean(item.manual),
@@ -95,9 +133,13 @@ export class VariableMonitor {
 
     this.entries = [];
     this.snapshots = new Map();
+    this.snapshotTexts = new Map();
+    this.knownKeys = [];
     this.chatId = getChatId();
     this.latestKey = null;
-    this.chatText = '';
+    this.activeKey = null;
+    this.activeMessage = null;
+    this.activeText = '';
 
     this.paused = false;
     this.timer = null;
@@ -179,22 +221,65 @@ export class VariableMonitor {
 
   reset() {
     this.chatId = getChatId();
+    this.activeKey = null;
+    this.activeMessage = null;
+    this.activeText = '';
     this.syncChatState({ emitReset: true });
+  }
+
+  markKnownKey(key) {
+    if (!key) return;
+    this.knownKeys = this.knownKeys.filter(item => item !== key);
+    this.knownKeys.push(key);
+    if (this.knownKeys.length > MAX_KNOWN_KEYS) {
+      this.knownKeys.splice(0, this.knownKeys.length - MAX_KNOWN_KEYS);
+    }
+  }
+
+  setSnapshot(key, data, dataText = safeStringify(data)) {
+    if (!key) return;
+    if (this.snapshots.has(key)) this.snapshots.delete(key);
+    this.snapshots.set(key, data);
+    this.snapshotTexts.set(key, dataText);
+    this.markKnownKey(key);
+    while (this.snapshots.size > MAX_MEMORY_SNAPSHOTS) {
+      const oldestKey = this.snapshots.keys().next().value;
+      if (oldestKey === this.latestKey || oldestKey === this.activeKey) {
+        const preserved = this.snapshots.get(oldestKey);
+        this.snapshots.delete(oldestKey);
+        this.snapshots.set(oldestKey, preserved);
+        if (this.snapshots.size <= 2) break;
+        continue;
+      }
+      this.snapshots.delete(oldestKey);
+      this.snapshotTexts.delete(oldestKey);
+    }
   }
 
   loadStateForChat(chatId) {
     if (!isRealChatId(chatId)) {
-      return { entries: [], seq: 0, snapshot: null };
+      return { entries: [], seq: 0, latestKey: null, knownKeys: [], snapshots: {} };
     }
     const saved = storageGet(chatStorageKey(chatId), null);
     if (!saved || typeof saved !== 'object') {
-      return { entries: [], seq: 0, snapshot: null };
+      return { entries: [], seq: 0, latestKey: null, knownKeys: [], snapshots: {} };
     }
     const entries = sanitizePersistedEntries(saved.entries, chatId);
     const maxEntryId = entries.reduce((max, entry) => Math.max(max, entry.id), 0);
     const seq = Math.max(maxEntryId, Number(saved.seq) || 0);
-    const snapshot = isContainer(saved.snapshot) ? saved.snapshot : null;
-    return { entries, seq, snapshot };
+    const latestKey = typeof saved.latestKey === 'string' && parseMessageKey(saved.latestKey)
+      ? saved.latestKey
+      : null;
+    const knownKeys = Array.isArray(saved.knownKeys)
+      ? saved.knownKeys.filter(key => typeof key === 'string' && parseMessageKey(key)).slice(-MAX_KNOWN_KEYS)
+      : [];
+    const snapshots = {};
+    if (saved.snapshots && typeof saved.snapshots === 'object' && !Array.isArray(saved.snapshots)) {
+      for (const [key, value] of Object.entries(saved.snapshots)) {
+        if (parseMessageKey(key) && isContainer(value)) snapshots[key] = value;
+      }
+    }
+    return { entries, seq, latestKey, knownKeys, snapshots };
   }
 
   persistState() {
@@ -211,18 +296,24 @@ export class VariableMonitor {
     }
     storageSet(MONITOR_INDEX_KEY, nextIndex);
 
-    const key = `vqe:${chatStorageKey(this.chatId)}`;
-    const snapshot = this.snapshots.get('chat') ?? null;
+    const recentSnapshots = {};
+    const snapshotEntries = [...this.snapshots.entries()].slice(-MAX_PERSISTED_SNAPSHOTS);
+    for (const [snapKey, snapValue] of snapshotEntries) {
+      recentSnapshots[snapKey] = snapValue;
+    }
 
-    const tryWrite = (entriesToSave, snapshotToSave) => {
+    const storageKey = `vqe:${chatStorageKey(this.chatId)}`;
+    const tryWrite = (entriesToSave, snapshotsToSave) => {
       try {
         localStorage.setItem(
-          key,
+          storageKey,
           JSON.stringify({
             chatId: this.chatId,
             seq: this.seq,
+            latestKey: this.latestKey,
+            knownKeys: this.knownKeys,
             entries: entriesToSave,
-            snapshot: snapshotToSave,
+            snapshots: snapshotsToSave,
           }),
         );
         return true;
@@ -231,23 +322,27 @@ export class VariableMonitor {
       }
     };
 
-    if (tryWrite(this.entries, snapshot)) return;
+    if (tryWrite(this.entries, recentSnapshots)) return;
     for (const limit of [150, 80, 30, 10]) {
       const trimmed = this.entries.slice(-limit);
-      if (tryWrite(trimmed, snapshot)) {
+      if (tryWrite(trimmed, recentSnapshots)) {
         this.entries = trimmed;
         return;
       }
     }
-    tryWrite(this.entries.slice(-20), null);
+    tryWrite(this.entries.slice(-20), {});
   }
 
   syncChatState({ emitReset = false } = {}) {
     if (!hasOpenChat() || !isRealChatId(this.chatId)) {
       this.entries = [];
       this.snapshots.clear();
+      this.snapshotTexts.clear();
+      this.knownKeys = [];
       this.latestKey = null;
-      this.chatText = '';
+      this.activeKey = null;
+      this.activeMessage = null;
+      this.activeText = '';
       this.seq = 0;
       if (emitReset) this.emit('reset');
       return;
@@ -256,79 +351,103 @@ export class VariableMonitor {
     const saved = this.loadStateForChat(this.chatId);
     this.entries = saved.entries;
     this.seq = saved.seq;
+    this.knownKeys = saved.knownKeys;
     this.snapshots.clear();
-
-    const floor = currentFloorContext();
-    this.latestKey = floor.floorKey || null;
-
-    let current = {};
-    try {
-      current = readChatVariables();
-    } catch {
-      current = {};
+    this.snapshotTexts.clear();
+    for (const [key, value] of Object.entries(saved.snapshots)) {
+      this.snapshots.set(key, value);
+      this.snapshotTexts.set(key, safeStringify(value));
     }
-    const currentText = safeStringify(current);
+    this.latestKey = saved.latestKey;
 
-    if (saved.snapshot) {
-      const before = saved.snapshot;
-      const beforeText = safeStringify(before);
-      this.snapshots.set('chat', before);
-      this.chatText = beforeText;
-      if (emitReset) this.emit('reset');
+    if (emitReset) this.emit('reset');
 
-      if (!this.paused && currentText !== beforeText) {
-        const changes = diffVariables(before, current);
-        this.snapshots.set('chat', current);
-        this.chatText = currentText;
-        const nextEntries = [];
-        this.pushChanges(nextEntries, changes, {
-          scope: 'chat',
-          messageId: floor.messageId,
-          swipeIndex: floor.swipeIndex,
-        });
-        if (nextEntries.length > 0) {
-          this.entries.push(...nextEntries);
-          if (this.entries.length > MAX_ENTRIES) {
-            this.entries.splice(0, this.entries.length - MAX_ENTRIES);
-          }
-          this.persistState();
-          this.emit('entries', nextEntries.length);
-          return;
-        }
+    const hasPersistedHistory = saved.knownKeys.length > 0 || Object.keys(saved.snapshots).length > 0;
+    try {
+      const messages = listMessages();
+      const target = findLatestVariableFloor(messages);
+      if (!target) {
+        this.persistState();
+        return;
       }
 
-      this.snapshots.set('chat', current);
-      this.chatText = currentText;
-      this.persistState();
-      return;
-    }
+      const nextEntries = [];
+      if (hasPersistedHistory && !this.paused) {
+        this.diffLatestTarget(target, messages, nextEntries);
+      } else {
+        this.latestKey = target.key;
+        this.setSnapshot(target.key, target.data);
+        this.persistState();
+      }
 
-    this.snapshots.set('chat', current);
-    this.chatText = currentText;
-    this.persistState();
-    if (emitReset) this.emit('reset');
+      if (nextEntries.length > 0) {
+        this.entries.push(...nextEntries);
+        if (this.entries.length > MAX_ENTRIES) {
+          this.entries.splice(0, this.entries.length - MAX_ENTRIES);
+        }
+        this.persistState();
+        this.emit('entries', nextEntries.length);
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   captureBaselines() {
     if (!hasOpenChat() || !isRealChatId(this.chatId)) return;
     try {
-      const floor = currentFloorContext();
-      this.latestKey = floor.floorKey || null;
-      const snapshot = readChatVariables();
-      this.snapshots.set('chat', snapshot);
-      this.chatText = safeStringify(snapshot);
+      const target = findLatestVariableFloor();
+      if (target) {
+        this.latestKey = target.key;
+        this.setSnapshot(target.key, target.data);
+      } else {
+        this.latestKey = null;
+      }
+      if (this.activeMessage) {
+        const { messageId, swipeIndex } = this.activeMessage;
+        const key = messageKey(messageId, swipeIndex);
+        this.activeKey = key;
+        const snapshot = readMessageVariables(messageId, swipeIndex);
+        const text = safeStringify(snapshot);
+        this.setSnapshot(key, snapshot, text);
+        this.activeText = text;
+      }
       this.persistState();
     } catch {
       /* ignore */
     }
   }
 
-  setActiveMessage() {
-    /* 只监控聊天变量，不再跟踪单独的楼层浏览快照 */
+  setActiveMessage(messageId, swipeIndex) {
+    if (!Number.isFinite(Number(messageId)) || Number(messageId) < 0) {
+      this.clearActiveMessage();
+      return;
+    }
+    const id = Number(messageId);
+    const swipe = Number(swipeIndex) || 0;
+    const key = messageKey(id, swipe);
+    if (key === this.activeKey) return;
+
+    this.activeMessage = { messageId: id, swipeIndex: swipe };
+    this.activeKey = key;
+    if (!this.snapshots.has(key)) {
+      try {
+        const snapshot = readMessageVariables(id, swipe);
+        const text = safeStringify(snapshot);
+        this.setSnapshot(key, snapshot, text);
+        this.activeText = text;
+      } catch {
+        /* ignore */
+      }
+    } else {
+      this.activeText = this.snapshotTexts.get(key) || safeStringify(this.snapshots.get(key));
+    }
   }
 
   clearActiveMessage() {
-    /* 只监控聊天变量，保留接口兼容 */
+    this.activeKey = null;
+    this.activeMessage = null;
+    this.activeText = '';
   }
 
   markLocalWrite() {
@@ -365,6 +484,10 @@ export class VariableMonitor {
     const chatId = getChatId();
     if (chatId !== this.chatId) {
       this.chatId = chatId;
+      this.activeKey = this.activeMessage
+        ? messageKey(this.activeMessage.messageId, this.activeMessage.swipeIndex)
+        : null;
+      this.activeText = '';
       this.syncChatState({ emitReset: true });
       return;
     }
@@ -373,9 +496,10 @@ export class VariableMonitor {
 
     const nextEntries = [];
     try {
-      this.pollChat(nextEntries);
+      this.pollLatest(nextEntries);
+      this.pollActive(nextEntries);
     } catch (error) {
-      console.warn('[变量速改] 聊天变量监控读取失败', error);
+      console.warn('[变量速改] 楼层变量监控读取失败', error);
       return;
     }
 
@@ -390,29 +514,106 @@ export class VariableMonitor {
     this.emit('entries', nextEntries.length);
   }
 
-  pollChat(nextEntries) {
-    const floor = currentFloorContext();
-    this.latestKey = floor.floorKey || null;
+  diffLatestTarget(target, messages, nextEntries) {
+    const dataText = safeStringify(target.data);
+    const prevLatestKey = this.latestKey;
+    this.latestKey = target.key;
 
-    const data = readChatVariables();
-    const dataText = safeStringify(data);
-    const before = this.snapshots.get('chat');
-    if (!before) {
-      this.snapshots.set('chat', data);
-      this.chatText = dataText;
+    if (this.snapshots.has(target.key)) {
+      const before = this.snapshots.get(target.key);
+      const beforeText = this.snapshotTexts.get(target.key) ?? safeStringify(before);
+      if (dataText === beforeText) return;
+      const changes = diffVariables(before, target.data);
+      this.setSnapshot(target.key, target.data, dataText);
+      this.pushChanges(nextEntries, changes, {
+        scope: 'message',
+        messageId: target.messageId,
+        swipeIndex: target.swipeIndex,
+      });
+      return;
+    }
+
+    if (this.knownKeys.includes(target.key)) {
+      this.setSnapshot(target.key, target.data, dataText);
       this.persistState();
       return;
     }
-    if (dataText === this.chatText) return;
+
+    const prevFloor = findPreviousVariableFloor(target.messageId, messages);
+    let before = null;
+    if (prevFloor) {
+      before = this.snapshots.get(prevFloor.key) || prevFloor.data;
+    } else if (prevLatestKey && this.snapshots.has(prevLatestKey)) {
+      before = this.snapshots.get(prevLatestKey);
+    } else if (target.messageId > 0 && this.snapshots.size === 0 && this.knownKeys.length === 0) {
+      // 聊天此前没有任何有变量的楼层，但中途新楼层首次写入了变量：从空对象对比起
+      before = {};
+    }
+
+    if (before) {
+      const changes = diffVariables(before, target.data);
+      this.setSnapshot(target.key, target.data, dataText);
+      this.pushChanges(nextEntries, changes, {
+        scope: 'message',
+        messageId: target.messageId,
+        swipeIndex: target.swipeIndex,
+      });
+      if (nextEntries.length === 0) this.persistState();
+      return;
+    }
+
+    this.setSnapshot(target.key, target.data, dataText);
+    this.persistState();
+  }
+
+  pollLatest(nextEntries) {
+    const messages = listMessages();
+    const prevParsed = parseMessageKey(this.latestKey);
+    if (
+      prevParsed &&
+      this.snapshots.has(this.latestKey) &&
+      messages.some(message => message.id === prevParsed.messageId)
+    ) {
+      const current = readMessageVariables(prevParsed.messageId, prevParsed.swipeIndex);
+      if (!hasVariablesData(current)) {
+        const before = this.snapshots.get(this.latestKey);
+        const currentText = safeStringify(current);
+        const beforeText = this.snapshotTexts.get(this.latestKey) ?? safeStringify(before);
+        if (currentText !== beforeText) {
+          const changes = diffVariables(before, current);
+          this.setSnapshot(this.latestKey, current, currentText);
+          this.pushChanges(nextEntries, changes, {
+            scope: 'message',
+            messageId: prevParsed.messageId,
+            swipeIndex: prevParsed.swipeIndex,
+          });
+        }
+      }
+    }
+
+    const target = findLatestVariableFloor(messages);
+    if (!target) return;
+
+    this.diffLatestTarget(target, messages, nextEntries);
+  }
+
+  pollActive(nextEntries) {
+    if (!this.activeMessage || this.activeKey === this.latestKey) return;
+    const { messageId, swipeIndex } = this.activeMessage;
+    const data = readMessageVariables(messageId, swipeIndex);
+    const before = this.snapshots.get(this.activeKey);
+    const dataText = safeStringify(data);
+    if (!before) {
+      this.setSnapshot(this.activeKey, data, dataText);
+      this.activeText = dataText;
+      return;
+    }
+    if (dataText === this.activeText) return;
 
     const changes = diffVariables(before, data);
-    this.snapshots.set('chat', data);
-    this.chatText = dataText;
-    this.pushChanges(nextEntries, changes, {
-      scope: 'chat',
-      messageId: floor.messageId,
-      swipeIndex: floor.swipeIndex,
-    });
+    this.setSnapshot(this.activeKey, data, dataText);
+    this.activeText = dataText;
+    this.pushChanges(nextEntries, changes, { scope: 'message', messageId, swipeIndex });
   }
 
   pushChanges(target, changes, meta) {
@@ -426,8 +627,8 @@ export class VariableMonitor {
         at,
         chatId: this.chatId,
         scope: meta.scope,
-        messageId: meta.messageId ?? null,
-        swipeIndex: meta.swipeIndex ?? null,
+        messageId: meta.messageId,
+        swipeIndex: meta.swipeIndex,
         characterKey: '',
         characterName: '',
         manual,
