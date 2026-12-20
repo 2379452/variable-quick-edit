@@ -4,7 +4,7 @@
  * 只监控当前聊天的「楼层变量」：
  * - 后台轮询与酒馆消息事件触发时，监控最新有效楼层变量及当前正在查看的历史楼层；
  * - 新增楼层或切换 Swipe 时，直接与上一有效楼层对比 diff，不再仅设基线跳过；
- * - 按 chatId 将历史变更、已记录楼层键与最近快照持久化到 localStorage，跨刷新保留。
+ * - 变更记录只保留最近 3 个聊天楼层，按 chatId 连同已记录楼层键与最近快照持久化到 localStorage，跨刷新保留。
  */
 
 import {
@@ -26,6 +26,7 @@ import {
 const POLL_MS = 2200;
 const QUICK_POLL_DELAY_MS = 350;
 const MAX_ENTRIES = 300;
+const KEEP_RECENT_FLOORS = 3;
 const MAX_PERSISTED_CHATS = 8;
 const MAX_MEMORY_SNAPSHOTS = 16;
 const MAX_PERSISTED_SNAPSHOTS = 3;
@@ -56,6 +57,27 @@ function parseMessageKey(key) {
   const swipe = Number(swipeIndex);
   if (!Number.isInteger(id) || id < 0 || !Number.isInteger(swipe) || swipe < 0) return null;
   return { messageId: id, swipeIndex: swipe };
+}
+
+function trimRecentFloorEntries(entries, messages = listMessages()) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const recentIds = new Set(messages.slice(-KEEP_RECENT_FLOORS).map(message => message.id));
+  if (recentIds.size === 0) return [];
+  const kept = entries.filter(
+    entry => entry && entry.scope === 'message' && recentIds.has(entry.messageId),
+  );
+  if (kept.length > MAX_ENTRIES) return kept.slice(kept.length - MAX_ENTRIES);
+  return kept;
+}
+
+function mergeEntries(current, additions, messages = listMessages()) {
+  const entries = trimRecentFloorEntries([...current, ...additions], messages);
+  const keptIds = new Set(entries.map(entry => entry.id));
+  let added = 0;
+  for (const entry of additions) {
+    if (entry && keptIds.has(entry.id)) added += 1;
+  }
+  return { entries, added };
 }
 
 function findLatestVariableFloor(messages = listMessages()) {
@@ -284,6 +306,7 @@ export class VariableMonitor {
 
   persistState() {
     if (!hasOpenChat() || !isRealChatId(this.chatId)) return;
+    this.entries = trimRecentFloorEntries(this.entries);
 
     const index = storageGet(MONITOR_INDEX_KEY, []);
     const nextIndex = Array.isArray(index)
@@ -349,7 +372,9 @@ export class VariableMonitor {
     }
 
     const saved = this.loadStateForChat(this.chatId);
-    this.entries = saved.entries;
+    const loadedEntries = saved.entries;
+    this.entries = trimRecentFloorEntries(loadedEntries);
+    const entriesTrimmed = this.entries.length !== loadedEntries.length;
     this.seq = saved.seq;
     this.knownKeys = saved.knownKeys;
     this.snapshots.clear();
@@ -381,12 +406,14 @@ export class VariableMonitor {
       }
 
       if (nextEntries.length > 0) {
-        this.entries.push(...nextEntries);
-        if (this.entries.length > MAX_ENTRIES) {
-          this.entries.splice(0, this.entries.length - MAX_ENTRIES);
-        }
+        const merged = mergeEntries(this.entries, nextEntries, messages);
+        this.entries = merged.entries;
         this.persistState();
-        this.emit('entries', nextEntries.length);
+        if (merged.added > 0) this.emit('entries', merged.added);
+        else if (entriesTrimmed) this.emit('entries', 0);
+      } else if (entriesTrimmed) {
+        this.persistState();
+        this.emit('entries', 0);
       }
     } catch {
       /* ignore */
@@ -494,9 +521,14 @@ export class VariableMonitor {
 
     if (!hasOpenChat() || !isRealChatId(chatId)) return;
 
+    const messages = listMessages();
+    const trimmedEntries = trimRecentFloorEntries(this.entries, messages);
+    const entriesTrimmed = trimmedEntries.length !== this.entries.length;
+    this.entries = trimmedEntries;
+
     const nextEntries = [];
     try {
-      this.pollLatest(nextEntries);
+      this.pollLatest(nextEntries, messages);
       this.pollActive(nextEntries);
     } catch (error) {
       console.warn('[变量速改] 楼层变量监控读取失败', error);
@@ -504,14 +536,19 @@ export class VariableMonitor {
     }
 
     this.lastPollAt = Date.now();
-    if (nextEntries.length === 0) return;
-
-    this.entries.push(...nextEntries);
-    if (this.entries.length > MAX_ENTRIES) {
-      this.entries.splice(0, this.entries.length - MAX_ENTRIES);
+    if (nextEntries.length === 0) {
+      if (entriesTrimmed) {
+        this.persistState();
+        this.emit('entries', 0);
+      }
+      return;
     }
+
+    const merged = mergeEntries(this.entries, nextEntries, messages);
+    this.entries = merged.entries;
     this.persistState();
-    this.emit('entries', nextEntries.length);
+    if (merged.added > 0) this.emit('entries', merged.added);
+    else if (entriesTrimmed) this.emit('entries', 0);
   }
 
   diffLatestTarget(target, messages, nextEntries) {
@@ -566,8 +603,7 @@ export class VariableMonitor {
     this.persistState();
   }
 
-  pollLatest(nextEntries) {
-    const messages = listMessages();
+  pollLatest(nextEntries, messages = listMessages()) {
     const prevParsed = parseMessageKey(this.latestKey);
     if (
       prevParsed &&

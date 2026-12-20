@@ -8,7 +8,7 @@
  */
 
 export const EXT_ID = 'variable-quick-edit';
-export const VERSION = '0.6.2';
+export const VERSION = '0.6.4';
 
 const hasWindow = typeof window !== 'undefined';
 
@@ -1228,4 +1228,3 @@ export class VariableStore {
     await this.saveNow();
   }
 }
-

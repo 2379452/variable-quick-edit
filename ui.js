@@ -2299,7 +2299,7 @@ export class VariablePanel {
         el('div', { className: 'vqe-monitor-empty' }, [
           el('div', { className: 'vqe-monitor-empty-icon' }, [iconNode('bell', 26)]),
           el('strong', { text: '还没有检测到楼层变量变化' }),
-          el('span', { text: '只监控楼层变量；AI 更新、脚本写入或你手动修改后，会跨楼层与刷新持久保留。' }),
+          el('span', { text: '只监控楼层变量；AI 更新、脚本写入或你手动修改后，会跨刷新保留最近 3 楼的变更记录。' }),
         ]),
       );
     } else if (entries.length === 0 && repairIssues.length === 0) {
@@ -2319,7 +2319,7 @@ export class VariablePanel {
       list.append(
         el('div', {
           className: 'vqe-monitor-section-hint',
-          text: '只监控楼层变量；待修复单独列出，历史记录跨楼层与刷新持久保留。',
+          text: '只监控楼层变量；待修复单独列出，变更记录只保留最近 3 楼并跨刷新保留。',
         }),
       );
 
