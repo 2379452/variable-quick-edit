@@ -14,6 +14,7 @@ import {
   hasOpenChat,
   isContainer,
   getChatArray,
+  getAtPath,
   normalizeSwipesData,
   onTavernEvent,
   readMessageVariables,
@@ -178,6 +179,7 @@ function bindMvuDiagnostics(monitor) {
     if (!run || run.ended || !isRealChatId(run.chatId)) return;
     run.ended = true;
     run.previous = previous?.stat_data;
+    run.schema = previous?.schema;
     // Some flows (including parseMessage trials) never give a floor. Only
     // accept the last swipe if the exact updated object was actually stored.
     setTimeout(() => {
@@ -217,26 +219,42 @@ function bindMvuDiagnostics(monitor) {
       if (records.get(key) !== record || !isCurrentMvuFloor(record)) return;
       const stat = variables.stat_data;
       if (!isContainer(stat)) return;
-      const data = { stat_data: stat };
-      const changes = isContainer(run.previous)
-        ? diffVariables({ stat_data: run.previous }, data)
-        : [];
-      const entries = changes.map(change => ({ ...change, scope: 'message', messageId: id, swipeIndex: swipe }));
-      const label = `MVU · 第 ${id + 1} 楼 · Swipe ${swipe + 1}`;
-      const issues = detectVariableIssues(data, { ...record, entries, label });
-      for (const issue of issues) {
-        issue.mvu = true;
-        // Report a parsed command only as context, never as proof of failure.
-        const parts = issue.path.slice(1);
-        if (!parts.length || parts.some(part => /[.\[\]'"]/.test(String(part)))) continue;
-        const command = run.commands?.get(parts.join('.'));
-        if (command) issue.mvuCommand = command;
-      }
-      record.text = safeStringify(stat);
-      record.issues = issues;
+      if (run.schema?.type !== 'object') run.schema = variables.schema;
+      record.recheck = makeRecheck(record, run, detectVariableIssues);
+      record.recheck(stat);
       if (record.text && monitor.isCurrentMvuRepair(record)) monitor.emit('diagnostics');
     }
   }
+}
+
+function makeRecheck(record, run, detectVariableIssues) {
+  const { messageId: id, swipeIndex: swipe } = record;
+  return stat => {
+    const data = { stat_data: stat };
+    const changes = isContainer(run.previous)
+      ? diffVariables({ stat_data: run.previous }, data)
+      : [];
+    const entries = changes.map(change => ({ ...change, scope: 'message', messageId: id, swipeIndex: swipe }));
+    const label = `MVU · 第 ${id + 1} 楼 · Swipe ${swipe + 1}`;
+    const issues = detectVariableIssues(data, { ...record, entries, label, schema: run.schema });
+    for (const issue of issues) {
+      issue.mvu = true;
+      issue.mvuSequence = record.sequence;
+      const old = getAtPath(run.previous, issue.path.slice(1));
+      const current = getAtPath(data, issue.path);
+      if (old !== undefined && safeStringify(current) === safeStringify(issue.value) &&
+          safeStringify(old) !== safeStringify(current)) {
+        issue.previousValue = old;
+      }
+      // Report a parsed command only as context, never as proof of failure.
+      const parts = issue.path.slice(1);
+      if (!parts.length || parts.some(part => /[.\[\]'"]/.test(String(part)))) continue;
+      const command = run.commands?.get(parts.join('.'));
+      if (command) issue.mvuCommand = command;
+    }
+    record.text = safeStringify(stat);
+    record.issues = issues;
+  };
 }
 
 function isCurrentMvuFloor(record) {

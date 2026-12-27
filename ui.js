@@ -184,6 +184,14 @@ function monitorPreviewOf(value) {
   return previewOf(value);
 }
 
+// Variable keys are strings or array indices. JSON null matches exactly one
+// path segment, leaving literal "*" keys and existing saved paths intact.
+function hiddenLabel(path) {
+  return path.includes(null)
+    ? path.map(key => key === null ? '【任意成员】' : JSON.stringify(key)).join(' › ')
+    : compactPath(path, 6);
+}
+
 function compactPath(path, maxSegments = 4) {
   const segments = (path || []).map(String);
   if (segments.length === 0) return '根变量';
@@ -570,7 +578,7 @@ export class VariablePanel {
 
   isPathHidden(path, scope = this.tab) {
     return this.hiddenFor(scope).some(
-      prefix => prefix.length <= path.length && prefix.every((key, index) => key === path[index]),
+      prefix => prefix.length <= path.length && prefix.every((key, index) => key === null || key === path[index]),
     );
   }
 
@@ -579,22 +587,23 @@ export class VariablePanel {
     if (!['chat', 'message', 'character'].includes(scope) || !path || path.length === 0) return;
     if (this.isPathHidden(path, scope)) return;
 
-    this.hidden[scope] = this.hiddenFor(scope).filter(
-      prefix => !(prefix.length >= path.length && path.every((key, index) => key === prefix[index])),
-    );
+    // Keep narrower rules so removing a group restores the user's earlier filters.
+    if (!path.includes(null)) {
+      this.hidden[scope] = this.hiddenFor(scope).filter(prefix =>
+        prefix.includes(null) || !path.every((key, index) => key === prefix[index]));
+    }
     this.hidden[scope].push(path.slice());
     this.saveHidden();
     this.renderTree();
     this.renderFooter();
     if (this.tab === 'monitor') this.renderMonitor();
-    this.toast(`已隐藏 ${compactPath(path)}`, {
+    this.toast(`已隐藏 ${hiddenLabel(path)}`, {
       type: 'info',
-      action: { label: '撤销', onClick: () => this.unhidePath(path) },
+      action: { label: '撤销', onClick: () => this.unhidePath(path, scope) },
     });
   }
 
-  unhidePath(path) {
-    const scope = this.tab;
+  unhidePath(path, scope = this.tab) {
     if (!['chat', 'message', 'character'].includes(scope)) return;
     const key = pathKey(path);
     this.hidden[scope] = this.hiddenFor(scope).filter(item => pathKey(item) !== key);
@@ -612,6 +621,49 @@ export class VariablePanel {
     this.renderFooter();
     if (this.tab === 'monitor') this.renderMonitor();
     this.toast('当前范围的隐藏项已恢复', { type: 'success' });
+  }
+
+  openBranchFilter(path) {
+    const body = el('div', { className: 'vqe-filter-sheet' });
+    body.append(el('p', {
+      className: 'vqe-hint',
+      text: '选择要替换为「任意成员」的层级。仅隐藏匹配的分支及其子项，新成员也会生效。范围与单独隐藏相同，可在「过滤」中恢复。',
+    }));
+    const apply = makeButton('统一隐藏', { primary: true, icon: 'eye-off' });
+    apply.disabled = true;
+    let selected;
+    // Only inspect sibling paths when opening this sheet, never on a poll.
+    for (let index = path.length - 2; index >= 0; index -= 1) {
+      const parent = getAtPath(this.store.data, path.slice(0, index));
+      const tail = path.slice(index + 1);
+      const members = entriesOf(parent).filter(([, value]) =>
+        isContainer(value) && getAtPath(value, tail) !== undefined);
+      if (!members.length) continue;
+      const rule = path.slice();
+      rule[index] = null;
+      const radio = el('input', { type: 'radio', name: 'vqe-branch-level' });
+      radio.addEventListener('change', () => {
+        selected = rule;
+        apply.disabled = false;
+      });
+      const examples = members.slice(0, 3).map(([key]) => String(key)).join('、');
+      body.append(el('label', { className: 'vqe-filter-row' }, [
+        radio,
+        el('div', { className: 'vqe-filter-path', style: { whiteSpace: 'normal', overflowWrap: 'anywhere' } }, [
+          el('div', { text: hiddenLabel(rule) }),
+          el('div', { className: 'vqe-hint', text: `匹配 ${members.length} 项（${examples}${members.length > 3 ? '…' : ''}）` }),
+        ]),
+      ]));
+    }
+    apply.addEventListener('click', async () => {
+      if (!selected) return;
+      await this.closeSheet({ silent: true });
+      this.hidePath(selected);
+    });
+    this.openSheet({
+      kind: 'branch-filter', title: '隐藏同类分支', subtitle: pathToText(path), body,
+      footer: [makeButton('取消', { action: 'sheet-close' }), apply], focus: false,
+    });
   }
 
   openFilterSheet() {
@@ -640,7 +692,12 @@ export class VariablePanel {
       for (const path of list) {
         const row = el('div', { className: 'vqe-filter-row' }, [
           el('span', { className: 'vqe-type vqe-type-null', text: '×' }),
-          el('span', { className: 'vqe-filter-path', title: pathToText(path), text: compactPath(path, 6) }),
+          el('span', {
+            className: 'vqe-filter-path',
+            style: path.includes(null) ? { whiteSpace: 'normal', overflowWrap: 'anywhere' } : null,
+            title: path.includes(null) ? hiddenLabel(path) : pathToText(path),
+            text: hiddenLabel(path),
+          }),
         ]);
         const restore = makeButton('取消隐藏', {
           action: 'filter-unhide',
@@ -2154,7 +2211,49 @@ export class VariablePanel {
     }
   }
 
+  async restoreMvuValue(issue, record, undo = false) {
+    try {
+      if (!record || !Array.from(this.monitor.mvuRepairs.values()).includes(record) ||
+          !this.monitor.isCurrentMvuRepair(record) || (!undo && !record.issues.includes(issue))) {
+        throw new Error('楼层、Swipe 或变量已变化，请重新检查');
+      }
+      this.assertRepairContext(issue);
+      const data = readMessageVariables(issue.messageId, issue.swipeIndex);
+      const parent = getAtPath(data, issue.path.slice(0, -1));
+      if (!isContainer(parent)) throw new Error('上级路径已变化');
+      const current = getAtPath(data, issue.path);
+      if (undo) {
+        if (safeStringify(current) !== safeStringify(issue.previousValue)) throw new Error('变量已变化，无法撤销');
+        if (issue.value === undefined) deleteAtPath(data, issue.path);
+        else setAtPath(data, issue.path, clone(issue.value));
+      } else {
+        if (issue.previousValue === undefined || safeStringify(current) !== safeStringify(issue.value)) {
+          throw new Error('当前值已变化，请重新检查');
+        }
+        setAtPath(data, issue.path, clone(issue.previousValue));
+      }
+      await this.writeRepairData(issue, data);
+      await this.afterRepairWrite(issue);
+      if (undo) this.toast('已撤销恢复', { type: 'info' });
+      else this.toast('已恢复更新前的值', {
+        type: 'success',
+        action: { label: '撤销', onClick: () => this.restoreMvuValue(issue, record, true) },
+      });
+    } catch (error) {
+      this.toast(error.message || '恢复失败', { type: 'error' });
+    }
+  }
+
   async afterRepairWrite(issue) {
+    if (issue.mvu) {
+      for (const record of this.monitor.mvuRepairs.values()) {
+        if (record.chatId === getChatId() && record.messageId === issue.messageId &&
+            record.swipeIndex === issue.swipeIndex && record.sequence === issue.mvuSequence) {
+          const data = readMessageVariables(issue.messageId, issue.swipeIndex);
+          if (isContainer(data.stat_data)) record.recheck(data.stat_data);
+        }
+      }
+    }
     this.monitor.markLocalWrite();
     this.monitor.poll();
     const viewing =
@@ -2492,7 +2591,18 @@ export class VariablePanel {
       'data-act': 'repair-ignore',
     });
     ignore.dataset.id = issue.id;
-    actions.append(fix, locate, ignore);
+    if (issue.previousValue !== undefined) {
+      const record = Array.from(this.monitor.mvuRepairs.values()).find(item => item.issues?.includes(issue));
+      const restore = makeButton('恢复原值', { className: 'vqe-repair-btn' });
+      restore.addEventListener('click', () => this.restoreMvuValue(issue, record));
+      actions.style.flexWrap = 'wrap';
+      actions.append(restore);
+      suggestion.append(el('div', {
+        text: `更新前：${previewOf(issue.previousValue)} → 当前：${issue.value === undefined ? '已删除' : previewOf(issue.value)}`,
+      }));
+    }
+    if (issue.repairKind !== 'none' || issue.previousValue === undefined) actions.append(fix);
+    actions.append(locate, ignore);
     card.append(head, title, suggestion, actions);
     return card;
   }
@@ -3682,6 +3792,7 @@ export class VariablePanel {
     if (isPlainObject(parent)) actions.push({ label: '重命名', icon: 'edit', action: 'actions-rename' });
     actions.push(
       { label: '隐藏变量', icon: 'eye-off', action: 'actions-hide' },
+      ...(path.length > 1 ? [{ label: '隐藏同类分支', icon: 'eye-off', action: 'actions-hide-group' }] : []),
       { label: '复制路径', icon: 'copy', action: 'actions-copy-path' },
       { label: '复制值', icon: 'copy', action: 'actions-copy-value' },
       { label: '删除', icon: 'trash', action: 'actions-delete', danger: true },
@@ -3873,7 +3984,7 @@ export class VariablePanel {
         el('li', { text: '角色变量：读写角色卡自己的变量。' }),
         el('li', { text: '所有修改自动保存，顶部撤销/重做可以回退。' }),
         el('li', { text: '界面设置：右上角齿轮，可以改主题色、文字色、背景色、字体和字号。' }),
-        el('li', { text: '过滤：变量行 ⋯ → 隐藏变量；底部「过滤」可以恢复。' }),
+        el('li', { text: '过滤：变量行 ⋯ → 隐藏变量或隐藏同类分支；底部「过滤」可以恢复。' }),
         el('li', { text: '变量监控：只显示当前楼层的楼层变化和角色变化，不显示时间戳；修改结果最多显示 3 行。' }),
         el('li', { text: '待修复变量：提示键名带点、空白键名、重复层级、status_current_variables 前缀、数字变字符串，可手动修复。' }),
         el('li', { text: '被「过滤」隐藏的变量，不会出现在变量监控里。' }),
@@ -4217,6 +4328,9 @@ export class VariablePanel {
           await this.closeSheet({ silent: true });
           this.openRenameSheet(path);
         }
+        return;
+      case 'actions-hide-group':
+        if (this.actionsPath) this.openBranchFilter(this.actionsPath);
         return;
       case 'actions-hide':
         if (this.actionsPath) {

@@ -14,6 +14,7 @@ import {
   safeNumberFromString,
   safeStringify,
   typeOf,
+  typeLabel,
 } from './core.js';
 
 const SKIP_TOP = new Set([
@@ -235,6 +236,36 @@ function domainIssues(path, keyText, data, destined) {
   return issues;
 }
 
+// MVU's native SchemaNode format. Its schema may be rebuilt from stat_data
+// after a write, so the event caller supplies the pre-update schema.
+function checkSchema(value, schema, report, path = ['stat_data']) {
+  if (!schema || path.length > 96) return;
+  const expected = schema.type;
+  if (!['object', 'array', 'string', 'number', 'boolean'].includes(expected)) return;
+  if (typeOf(value) !== expected) {
+    report(path, value, 'schema_type', '变量类型与 Schema 不符',
+      `Schema 要求${typeLabel(expected)}，当前为${typeLabel(typeOf(value))}。`);
+    return;
+  }
+  if (expected === 'object' && typeOf(schema.properties) === 'object') {
+    for (const [key, child] of Object.entries(schema.properties)) {
+      const next = [...path, key];
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        checkSchema(value[key], child, report, next);
+      } else if (child?.required === true) {
+        report(next, undefined, 'schema_required', '缺少必填变量', 'Schema 将此字段标记为必填，但当前对象中没有这个字段。');
+      }
+    }
+  } else if (expected === 'array' && schema.elementType) {
+    // MVU infers elementType from item 0. The description in [value, description]
+    // is not another instance of the value.
+    const pair = value.length === 2 && typeof value[1] === 'string';
+    value.forEach((item, i) => {
+      if (!pair || i === 0) checkSchema(item, schema.elementType, report, [...path, i]);
+    });
+  }
+}
+
 export function detectVariableIssues(
   data,
   {
@@ -244,6 +275,7 @@ export function detectVariableIssues(
     label = '',
     entries = [],
     skipStatData = false,
+    schema = data?.schema,
     chatId = '',
     characterKey = '',
   } = {},
@@ -566,6 +598,21 @@ export function detectVariableIssues(
         confidence: 'high',
       });
     }
+  }
+
+  if (!skipStatData && scope === 'message' && schema?.type === 'object' && isContainer(data?.stat_data)) {
+    const typeIssues = new Map(issues.filter(issue =>
+      ['number_as_string', 'boolean_as_string', 'container_to_scalar'].includes(issue.kind),
+    ).map(issue => [pathKey(issue.path), issue]));
+    checkSchema(data.stat_data, schema, (path, value, kind, title, suggestion) => {
+      const existing = typeIssues.get(pathKey(path));
+      if (existing) {
+        existing.suggestion = suggestion + existing.suggestion;
+        existing.severity = 'error';
+        return;
+      }
+      push({ path, value, kind, title, suggestion, severity: 'error' });
+    });
   }
 
   issues.truncated = truncated;
