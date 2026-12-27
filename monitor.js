@@ -13,7 +13,7 @@ import {
   getSwipeInfo,
   hasOpenChat,
   isContainer,
-  listMessages,
+  getChatArray,
   onTavernEvent,
   readMessageVariables,
   safeStringify,
@@ -59,9 +59,12 @@ function parseMessageKey(key) {
   return { messageId: id, swipeIndex: swipe };
 }
 
-function trimRecentFloorEntries(entries, messages = listMessages()) {
+function trimRecentFloorEntries(entries, chat = getChatArray()) {
   if (!Array.isArray(entries) || entries.length === 0) return [];
-  const recentIds = new Set(messages.slice(-KEEP_RECENT_FLOORS).map(message => message.id));
+  const recentIds = new Set();
+  for (let id = chat.length - 1; id >= 0 && recentIds.size < KEEP_RECENT_FLOORS; id -= 1) {
+    if (isMessageFloor(chat[id])) recentIds.add(id);
+  }
   if (recentIds.size === 0) return [];
   const kept = entries.filter(
     entry => entry && entry.scope === 'message' && recentIds.has(entry.messageId),
@@ -70,8 +73,8 @@ function trimRecentFloorEntries(entries, messages = listMessages()) {
   return kept;
 }
 
-function mergeEntries(current, additions, messages = listMessages()) {
-  const entries = trimRecentFloorEntries([...current, ...additions], messages);
+function mergeEntries(current, additions, chat = getChatArray()) {
+  const entries = trimRecentFloorEntries([...current, ...additions], chat);
   const keptIds = new Set(entries.map(entry => entry.id));
   let added = 0;
   for (const entry of additions) {
@@ -80,27 +83,14 @@ function mergeEntries(current, additions, messages = listMessages()) {
   return { entries, added };
 }
 
-function findLatestVariableFloor(messages = listMessages()) {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const id = messages[i].id;
-    const info = getSwipeInfo(id);
-    const data = readMessageVariables(id, info.current);
-    if (hasVariablesData(data)) {
-      return {
-        messageId: id,
-        swipeIndex: info.current,
-        key: messageKey(id, info.current),
-        data,
-      };
-    }
-  }
-  return null;
+function isMessageFloor(message) {
+  return message && !message.is_system;
 }
 
-function findPreviousVariableFloor(beforeMessageId, messages = listMessages()) {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const id = messages[i].id;
-    if (id >= beforeMessageId) continue;
+// 记录仅保留最近三层，但作为对比基线的有效变量可能在更早的楼层。
+function findLatestVariableFloor(chat = getChatArray(), before = chat.length) {
+  for (let id = before - 1; id >= 0; id -= 1) {
+    if (!isMessageFloor(chat[id])) continue;
     const info = getSwipeInfo(id);
     const data = readMessageVariables(id, info.current);
     if (hasVariablesData(data)) {
@@ -389,8 +379,8 @@ export class VariableMonitor {
 
     const hasPersistedHistory = saved.knownKeys.length > 0 || Object.keys(saved.snapshots).length > 0;
     try {
-      const messages = listMessages();
-      const target = findLatestVariableFloor(messages);
+      const chat = getChatArray();
+      const target = findLatestVariableFloor(chat);
       if (!target) {
         this.persistState();
         return;
@@ -398,7 +388,7 @@ export class VariableMonitor {
 
       const nextEntries = [];
       if (hasPersistedHistory && !this.paused) {
-        this.diffLatestTarget(target, messages, nextEntries);
+        this.diffLatestTarget(target, chat, nextEntries);
       } else {
         this.latestKey = target.key;
         this.setSnapshot(target.key, target.data);
@@ -406,7 +396,7 @@ export class VariableMonitor {
       }
 
       if (nextEntries.length > 0) {
-        const merged = mergeEntries(this.entries, nextEntries, messages);
+        const merged = mergeEntries(this.entries, nextEntries, chat);
         this.entries = merged.entries;
         this.persistState();
         if (merged.added > 0) this.emit('entries', merged.added);
@@ -521,14 +511,14 @@ export class VariableMonitor {
 
     if (!hasOpenChat() || !isRealChatId(chatId)) return;
 
-    const messages = listMessages();
-    const trimmedEntries = trimRecentFloorEntries(this.entries, messages);
+    const chat = getChatArray();
+    const trimmedEntries = trimRecentFloorEntries(this.entries, chat);
     const entriesTrimmed = trimmedEntries.length !== this.entries.length;
     this.entries = trimmedEntries;
 
     const nextEntries = [];
     try {
-      this.pollLatest(nextEntries, messages);
+      this.pollLatest(nextEntries, chat);
       this.pollActive(nextEntries);
     } catch (error) {
       console.warn('[变量速改] 楼层变量监控读取失败', error);
@@ -544,14 +534,14 @@ export class VariableMonitor {
       return;
     }
 
-    const merged = mergeEntries(this.entries, nextEntries, messages);
+    const merged = mergeEntries(this.entries, nextEntries, chat);
     this.entries = merged.entries;
     this.persistState();
     if (merged.added > 0) this.emit('entries', merged.added);
     else if (entriesTrimmed) this.emit('entries', 0);
   }
 
-  diffLatestTarget(target, messages, nextEntries) {
+  diffLatestTarget(target, chat, nextEntries) {
     const dataText = safeStringify(target.data);
     const prevLatestKey = this.latestKey;
     this.latestKey = target.key;
@@ -576,7 +566,7 @@ export class VariableMonitor {
       return;
     }
 
-    const prevFloor = findPreviousVariableFloor(target.messageId, messages);
+    const prevFloor = findLatestVariableFloor(chat, target.messageId);
     let before = null;
     if (prevFloor) {
       before = this.snapshots.get(prevFloor.key) || prevFloor.data;
@@ -603,12 +593,12 @@ export class VariableMonitor {
     this.persistState();
   }
 
-  pollLatest(nextEntries, messages = listMessages()) {
+  pollLatest(nextEntries, chat = getChatArray()) {
     const prevParsed = parseMessageKey(this.latestKey);
     if (
       prevParsed &&
       this.snapshots.has(this.latestKey) &&
-      messages.some(message => message.id === prevParsed.messageId)
+      isMessageFloor(chat[prevParsed.messageId])
     ) {
       const current = readMessageVariables(prevParsed.messageId, prevParsed.swipeIndex);
       if (!hasVariablesData(current)) {
@@ -627,10 +617,10 @@ export class VariableMonitor {
       }
     }
 
-    const target = findLatestVariableFloor(messages);
+    const target = findLatestVariableFloor(chat);
     if (!target) return;
 
-    this.diffLatestTarget(target, messages, nextEntries);
+    this.diffLatestTarget(target, chat, nextEntries);
   }
 
   pollActive(nextEntries) {

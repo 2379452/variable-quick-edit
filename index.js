@@ -5,7 +5,7 @@
  */
 
 import { VERSION } from './core.js';
-import { VariablePanel } from './ui.js';
+import { VariableMonitor } from './monitor.js';
 
 const INIT_FLAG = '__variable_quick_edit_initialized__';
 
@@ -23,10 +23,37 @@ function boot() {
 }
 
 function init() {
-  const panel = new VariablePanel();
-  panel.mount();
-  window.__VQE__ = { panel, version: VERSION };
-  injectMenu(panel);
+  let unseen = 0;
+  const monitor = new VariableMonitor({
+    onChange(event) {
+      if (event.reason === 'reset') unseen = 0;
+      if (event.reason === 'entries') unseen = Math.min(999, unseen + (event.newCount || 0));
+    },
+  });
+  monitor.start();
+
+  // 首次打开前保留调试入口和未读数。连续点击只挂载一次。
+  let loading;
+  const api = { panel: { monitor, open }, version: VERSION };
+  window.__VQE__ = api;
+  injectMenu(api.panel);
+
+  async function open() {
+    try {
+      loading ??= import('./ui.js').then(({ VariablePanel }) => {
+        const panel = new VariablePanel(monitor, unseen);
+        panel.mount();
+        api.panel = panel;
+        return panel;
+      });
+      const panel = await loading;
+      return panel.open();
+    } catch (error) {
+      loading = null;
+      console.error('[变量速改] 面板加载失败', error);
+      window.toastr?.error('变量速改面板加载失败，请重试');
+    }
+  }
 }
 
 function injectMenu(panel) {

@@ -203,7 +203,7 @@ function escapeFilename(name) {
 }
 
 export class VariablePanel {
-  constructor() {
+  constructor(monitor = new VariableMonitor(), unseen = 0) {
     this.store = new VariableStore({
       onChange: event => this.onStoreChange(event),
       onStatus: status => this.onStoreStatus(status),
@@ -219,8 +219,8 @@ export class VariablePanel {
     this.uiSettings = this.loadUiSettings();
     this.hidden = this.loadHidden();
 
-    this.monitor = new VariableMonitor({ onChange: event => this.onMonitorChange(event) });
-    this.monitorUnseen = 0;
+    this.monitor = monitor;
+    this.monitorUnseen = unseen;
     this.monitorQuery = '';
     this.monitorShowTechnical = false;
     this.monitorQueryTimer = null;
@@ -414,6 +414,7 @@ export class VariablePanel {
     window.addEventListener('pagehide', this.onPageHideBound);
     window.addEventListener('resize', this.onResizeBound, { passive: true });
 
+    this.monitor.onChange = event => this.onMonitorChange(event);
     this.monitor.start();
     this.render();
   }
