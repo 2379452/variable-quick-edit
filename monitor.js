@@ -14,6 +14,7 @@ import {
   hasOpenChat,
   isContainer,
   getChatArray,
+  normalizeSwipesData,
   onTavernEvent,
   readMessageVariables,
   safeStringify,
@@ -138,6 +139,111 @@ function sanitizePersistedEntries(rawEntries, chatId) {
   return entries;
 }
 
+// MagVarUpdate src/variable_def.ts. The shared event bus exists even when
+// Mvu is loaded later. Never await our import or edits inside MVU's emit().
+function bindMvuDiagnostics(monitor) {
+  const runs = new WeakMap();
+  const records = monitor.mvuRepairs;
+  let sequence = 0;
+  let generation = 0;
+  const reset = () => {
+    generation++;
+    records.clear();
+  };
+  const listen = (name, fn) => monitor.unsubs.push(onTavernEvent(name, fn));
+  monitor.unsubs.push(reset);
+  listen(tavernEventTypes().CHAT_CHANGED, reset);
+
+  function begin(variables) {
+    if (!isContainer(variables)) return;
+    const run = { chatId: getChatId(), generation, sequence: ++sequence };
+    runs.set(variables, run);
+    return run;
+  }
+  listen('mag_variable_update_started', variables => { begin(variables); });
+  listen('mag_command_parsed', (variables, commands) => {
+    const run = runs.get(variables) ?? begin(variables);
+    if (!run || !Array.isArray(commands)) return;
+    run.commands = new Map();
+    for (const cmd of commands) {
+      if (cmd?.type !== 'set' || typeof cmd.full_match !== 'string') continue;
+      const path = cmd.args?.[0];
+      if (typeof path !== 'string') continue;
+      const key = path.replace(/^(['"])(.*)\1$/, '$2');
+      run.commands.set(key, run.commands.has(key) ? null : cmd.full_match);
+    }
+  });
+  listen('mag_variable_update_ended', (variables, previous) => {
+    const run = runs.get(variables) ?? begin(variables);
+    if (!run || run.ended || !isRealChatId(run.chatId)) return;
+    run.ended = true;
+    run.previous = previous?.stat_data;
+    // Some flows (including parseMessage trials) never give a floor. Only
+    // accept the last swipe if the exact updated object was actually stored.
+    setTimeout(() => {
+      if (run.targeted || run.generation !== generation) return;
+      const chat = getChatArray();
+      const message = chat.at(-1);
+      const swipe = message?.swipe_id ?? 0;
+      if (isContainer(variables.stat_data) && normalizeSwipesData(message)[swipe]?.stat_data === variables.stat_data) {
+        schedule(run, variables, chat.length - 1, swipe);
+      }
+    }, 0);
+  });
+  listen('mag_before_message_update', context => {
+    const run = runs.get(context?.variables);
+    if (!run?.ended || run.targeted) return;
+    schedule(run, context.variables, context.message_id, context.swipe_id);
+  });
+
+  function schedule(run, variables, id, swipe) {
+    if (run.generation !== generation || run.chatId !== getChatId()) return;
+    if (!Number.isInteger(id) || id < 0 || !Number.isInteger(swipe) || swipe < 0) return;
+    const message = getChatArray()[id];
+    if (!message || message.is_system || (message.swipe_id ?? 0) !== swipe) return;
+    run.targeted = true;
+    const key = JSON.stringify([run.chatId, id, swipe]);
+    if (records.get(key)?.sequence > run.sequence) return;
+    const record = { message, sequence: run.sequence, chatId: run.chatId, messageId: id, swipeIndex: swipe, scope: 'message' };
+    records.delete(key);
+    records.set(key, record);
+    if (records.size > KEEP_RECENT_FLOORS) records.delete(records.keys().next().value);
+
+    // BEFORE_MESSAGE_UPDATE follows schema processing but precedes persistence.
+    // Yield to the writer. Consumers also check the live swipe before use.
+    setTimeout(() => diagnose().catch(error => console.warn('[变量速改] MVU 诊断失败', error)), 0);
+    async function diagnose() {
+      const { detectVariableIssues } = await import('./repair.js');
+      if (records.get(key) !== record || !isCurrentMvuFloor(record)) return;
+      const stat = variables.stat_data;
+      if (!isContainer(stat)) return;
+      const data = { stat_data: stat };
+      const changes = isContainer(run.previous)
+        ? diffVariables({ stat_data: run.previous }, data)
+        : [];
+      const entries = changes.map(change => ({ ...change, scope: 'message', messageId: id, swipeIndex: swipe }));
+      const label = `MVU · 第 ${id + 1} 楼 · Swipe ${swipe + 1}`;
+      const issues = detectVariableIssues(data, { ...record, entries, label });
+      for (const issue of issues) {
+        issue.mvu = true;
+        // Report a parsed command only as context, never as proof of failure.
+        const parts = issue.path.slice(1);
+        if (!parts.length || parts.some(part => /[.\[\]'"]/.test(String(part)))) continue;
+        const command = run.commands?.get(parts.join('.'));
+        if (command) issue.mvuCommand = command;
+      }
+      record.text = safeStringify(stat);
+      record.issues = issues;
+      if (record.text && monitor.isCurrentMvuRepair(record)) monitor.emit('diagnostics');
+    }
+  }
+}
+
+function isCurrentMvuFloor(record) {
+  return record.chatId === getChatId() && getChatArray()[record.messageId] === record.message &&
+    (record.message.swipe_id ?? 0) === record.swipeIndex;
+}
+
 export class VariableMonitor {
   constructor({ onChange = () => {}, isManual = null } = {}) {
     this.onChange = onChange;
@@ -153,6 +259,7 @@ export class VariableMonitor {
     this.activeMessage = null;
     this.activeText = '';
 
+    this.mvuRepairs = new Map();
     this.paused = false;
     this.timer = null;
     this.quickPollTimer = null;
@@ -188,8 +295,14 @@ export class VariableMonitor {
     document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
+  isCurrentMvuRepair(record) {
+    return record.text && isCurrentMvuFloor(record) &&
+      safeStringify(normalizeSwipesData(record.message)[record.swipeIndex]?.stat_data) === record.text;
+  }
+
   bindTavernEvents() {
     this.unbindTavernEvents();
+    bindMvuDiagnostics(this);
     const types = tavernEventTypes();
     const bind = (name, handler) => {
       const type = types[name];

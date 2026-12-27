@@ -1030,6 +1030,7 @@ export class VariablePanel {
   }
 
   onMessageSwiped(messageId) {
+    if (this.isOpen && this.tab === 'monitor' && this.monitor.mvuRepairs.size) this.renderMonitor();
     if (!this.isOpen || this.tab !== 'message') return;
     if (Number(messageId) !== this.messageId) return;
     if (this.sheetKind) {
@@ -1766,6 +1767,7 @@ export class VariablePanel {
 
     const chatId = getChatId();
 
+    if (this.monitor.chatId !== chatId) return [];
     if (this.monitor.latestKey) {
       const parsed = parseMessageKey(this.monitor.latestKey);
       const data = this.monitor.snapshots.get(this.monitor.latestKey);
@@ -1800,7 +1802,28 @@ export class VariablePanel {
   collectRepairIssues() {
     const issues = [];
     const seen = new Set();
+    const include = found => {
+      if (found.truncated) issues.truncated = true;
+      for (const issue of found) {
+        if (seen.has(issue.id) || this.ignoredRepairs.has(issue.id)) continue;
+        if (this.isPathHidden(issue.path, issue.scope)) continue;
+        seen.add(issue.id);
+        issues.push(issue);
+      }
+    };
+    const diagnosed = new Map();
+    for (const record of this.monitor.mvuRepairs.values()) {
+      if (!this.monitor.isCurrentMvuRepair(record)) continue;
+      include(record.issues);
+      diagnosed.set(record.messageId, record);
+    }
     for (const context of this.collectRepairContexts()) {
+      const record = diagnosed.get(context.messageId);
+      const skipStatData = Boolean(record && record.swipeIndex === context.swipeIndex);
+      // A just-written floor can be newer than the monitor snapshot.
+      if (skipStatData && safeStringify(context.data.stat_data) !== record.text) {
+        context.data = readMessageVariables(context.messageId, context.swipeIndex);
+      }
       const entries = this.monitor.entries.filter(entry => {
         if (entry.scope !== context.scope) return false;
         if (context.scope === 'message') {
@@ -1811,7 +1834,7 @@ export class VariablePanel {
         }
         return true;
       });
-      const entrySignature = `${entries.length}:${entries[0]?.id ?? ''}:${entries[entries.length - 1]?.id ?? ''}`;
+      const entrySignature = `${skipStatData}:${entries.length}:${entries[0]?.id ?? ''}:${entries[entries.length - 1]?.id ?? ''}`;
       let found =
         context.data && typeof context.data === 'object'
           ? this.repairCache.get(context.data)
@@ -1824,6 +1847,7 @@ export class VariablePanel {
           chatId: context.chatId,
           characterKey: context.characterKey,
           label: context.label,
+          skipStatData,
           entries,
         });
         found.entrySignature = entrySignature;
@@ -1831,14 +1855,7 @@ export class VariablePanel {
           this.repairCache.set(context.data, found);
         }
       }
-      if (found.truncated) issues.truncated = true;
-      for (const issue of found) {
-        if (seen.has(issue.id)) continue;
-        if (this.ignoredRepairs.has(issue.id)) continue;
-        if (this.isPathHidden(issue.path, issue.scope)) continue;
-        seen.add(issue.id);
-        issues.push(issue);
-      }
+      include(found);
     }
     const rank = { error: 0, warning: 1, info: 2 };
     issues.sort((left, right) => {
@@ -1872,6 +1889,12 @@ export class VariablePanel {
           el('span', { className: 'vqe-label', text: '所在位置' }),
           el('span', { className: 'vqe-repair-scope', text: issue.label }),
         ]),
+        issue.mvuCommand
+          ? el('div', { className: 'vqe-repair-info-row' }, [
+              el('span', { className: 'vqe-label', text: '同路径已解析命令' }),
+              el('code', { className: 'vqe-repair-code', text: issue.mvuCommand }),
+            ])
+          : null,
         issue.severity
           ? el('div', { className: 'vqe-repair-info-row' }, [
               el('span', { className: 'vqe-label', text: '级别' }),
@@ -2018,6 +2041,12 @@ export class VariablePanel {
     };
 
     try {
+      if (issue.mvu && !Array.from(this.monitor.mvuRepairs.values()).some(
+        record => record.issues?.includes(issue) && this.monitor.isCurrentMvuRepair(record),
+      )) {
+        fail('MVU 变量或 Swipe 已变化，请重新检查后再修复');
+        return;
+      }
       this.assertRepairContext(issue);
       const data =
         issue.scope === 'chat'

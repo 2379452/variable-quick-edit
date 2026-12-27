@@ -243,6 +243,7 @@ export function detectVariableIssues(
     swipeIndex = null,
     label = '',
     entries = [],
+    skipStatData = false,
     chatId = '',
     characterKey = '',
   } = {},
@@ -258,7 +259,7 @@ export function detectVariableIssues(
       truncated = true;
       return;
     }
-    const id = issueId(scope, messageId, swipeIndex, issue.path, issue.kind);
+    const id = JSON.stringify([chatId, issueId(scope, messageId, swipeIndex, issue.path, issue.kind)]);
     if (seen.has(id)) return;
     seen.add(id);
     issues.push({ ...makeIssue(issue, meta), id });
@@ -309,6 +310,7 @@ export function detectVariableIssues(
       }
       const currentPath = [...path, key];
       const top = String(currentPath[0] ?? '');
+      if (skipStatData && top === 'stat_data') continue;
       if (top.startsWith('_') || SKIP_TOP.has(top)) continue;
 
       const keyText = String(key);
